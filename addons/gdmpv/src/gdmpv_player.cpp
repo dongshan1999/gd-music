@@ -1,5 +1,58 @@
 #include "gdmpv_player.h"
 
+#ifdef __ANDROID__
+#include <dlfcn.h>
+#include <jni.h>
+
+/*
+ * 把 JVM 交给 FFmpeg。
+ *
+ * mpv 的 audiotrack 输出后端要拿 JVM 才能建 AudioTrack —— 它走的是 FFmpeg 的
+ * JNI 层（mpv 源码 misc/jni.c 里 av_jni_get_java_vm）。GDExtension 由 Godot 用
+ * dlopen 载入，不会触发 JNI_OnLoad，所以没人注册过 JVM，mpv 初始化时会报
+ *   [ao/audiotrack/error] No Java virtual machine has been registered
+ * 并且整条音频输出链直接失效（表现为播放进度在走、但全程静音）。
+ * 这里主动把已存在的 JVM 注册进去。符号一律 dlsym 取，避免依赖链接期库。
+ */
+static void _register_java_vm() {
+	auto get_created_vms = reinterpret_cast<jint (*)(JavaVM **, jsize, jsize *)>(
+			dlsym(RTLD_DEFAULT, "JNI_GetCreatedJavaVMs"));
+	if (get_created_vms == nullptr) {
+		void *nativehelper = dlopen("libnativehelper.so", RTLD_NOW | RTLD_NOLOAD);
+		if (nativehelper != nullptr) {
+			get_created_vms = reinterpret_cast<jint (*)(JavaVM **, jsize, jsize *)>(
+					dlsym(nativehelper, "JNI_GetCreatedJavaVMs"));
+		}
+	}
+	if (get_created_vms == nullptr) {
+		return;
+	}
+
+	void *avcodec = dlopen("libavcodec.so", RTLD_NOW | RTLD_NOLOAD);
+	if (avcodec == nullptr) {
+		avcodec = dlopen("libavcodec.so", RTLD_NOW);
+	}
+	void *set_java_vm = nullptr;
+	if (avcodec != nullptr) {
+		set_java_vm = dlsym(avcodec, "av_jni_set_java_vm");
+	}
+	if (set_java_vm == nullptr) {
+		// libavcodec 已作为 libmpv 的依赖载入，全局符号表里通常能直接找到。
+		set_java_vm = dlsym(RTLD_DEFAULT, "av_jni_set_java_vm");
+	}
+	if (set_java_vm == nullptr) {
+		return;
+	}
+
+	JavaVM *vm = nullptr;
+	jsize count = 0;
+	if (get_created_vms(&vm, 1, &count) != JNI_OK || count <= 0 || vm == nullptr) {
+		return;
+	}
+	reinterpret_cast<void (*)(void *, void *)>(set_java_vm)(vm, nullptr);
+}
+#endif
+
 #include <godot_cpp/classes/project_settings.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -36,6 +89,7 @@ void GDMPVPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_last_error"), &GDMPVPlayer::get_last_error);
 	ClassDB::bind_method(D_METHOD("set_volume", "ratio"), &GDMPVPlayer::set_volume);
 	ClassDB::bind_method(D_METHOD("get_volume"), &GDMPVPlayer::get_volume);
+	ClassDB::bind_method(D_METHOD("set_tls_ca_file", "path"), &GDMPVPlayer::set_tls_ca_file);
 
 	ADD_SIGNAL(MethodInfo("finished"));
 	ADD_SIGNAL(MethodInfo("state_changed", PropertyInfo(Variant::BOOL, "playing")));
@@ -46,6 +100,11 @@ Error GDMPVPlayer::initialize() {
 	if (initialized) {
 		return OK;
 	}
+
+#ifdef __ANDROID__
+	// 必须在 mpv_initialize 之前：AO 探测发生在初始化阶段。
+	_register_java_vm();
+#endif
 
 	ctx = mpv_create();
 	if (ctx == nullptr) {
@@ -62,6 +121,9 @@ Error GDMPVPlayer::initialize() {
 	mpv_set_option_string(ctx, "demuxer-max-bytes", "150MiB");
 	mpv_set_option_string(ctx, "demuxer-readahead-secs", "30");
 	mpv_set_option_string(ctx, "idle", "yes");              // 无文件时不退出实例
+	// 移动端没有可执行的 youtube-dl，ytdl_hook 起子进程必然失败；它的失败清理路径
+	// 会触发 fdsan abort（SIGABRT），直接把整个应用带走。彻底关掉。
+	mpv_set_option_string(ctx, "ytdl", "no");
 	mpv_set_option_string(ctx, "keep-open", "no");
 	// 只在错误级别出声：上游的零音轨问题已修完，全部打开会刷屏并拖慢主线程。
 	mpv_set_option_string(ctx, "msg-level", "all=error");
@@ -382,6 +444,15 @@ void GDMPVPlayer::set_volume(double p_ratio) {
 	// mpv 的 volume 量纲是 0~100；mpv_set_property 要非 const 的 void*，故用局部变量。
 	double mpv_volume = clamped * 100.0;
 	mpv_set_property(ctx, "volume", MPV_FORMAT_DOUBLE, &mpv_volume);
+}
+
+void GDMPVPlayer::set_tls_ca_file(const String &p_path) {
+	if (ctx == nullptr || p_path.is_empty()) {
+		return;
+	}
+	// tls-ca-file 是网络层的运行时 option：stream_lavf 会把它转成 ffmpeg 的
+	// ca_file，stream_curl 会转成 CURLOPT_CAINFO。必须在 load_file 之前设置。
+	mpv_set_property_string(ctx, "tls-ca-file", p_path.utf8().get_data());
 }
 
 double GDMPVPlayer::get_volume() const {

@@ -55,6 +55,8 @@ const MIXIN_KEY_TABLE := [
 var last_error := ""
 
 var _http = HttpJsonClientScript.new()
+## Android 原生通道的待回包请求表：request_id -> {done, body}。
+var _native_http_pending: Dictionary = {}
 var _cookie: Dictionary = {}
 # 用户自定义 cookie（登录态）。为空时走匿名 spi 设备指纹。
 var user_cookie_header := ""
@@ -570,8 +572,14 @@ func fetch_login_status() -> Dictionary:
 	if user_cookie_header.is_empty():
 		return {"is_login": false, "uname": "", "mid": 0, "error": ""}
 	await _ensure_cookie()
-	var headers := DEFAULT_HEADERS.duplicate(true)
 	var cookie_header := _build_cookie_header()
+	# Android 上引擎的 HTTPRequest 不可靠（见 docs/2026-10-27_插件账号登录.md §4.9），
+	# 改由系统网络栈代发，否则拿着有效 cookie 也会被判成未登录。
+	if OS.get_name() == "Android":
+		var native_result := await _fetch_nav_via_android(cookie_header)
+		if not native_result.is_empty():
+			return native_result
+	var headers := DEFAULT_HEADERS.duplicate(true)
 	if not cookie_header.is_empty():
 		headers["cookie"] = cookie_header
 	var response = await _http.get_json("https://api.bilibili.com/x/web-interface/nav", {}, headers)
@@ -821,3 +829,64 @@ func _request_api(url: String, query: Dictionary = {}, headers: Dictionary = {})
 		last_error = "Bilibili 返回的数据不完整。"
 		return {}
 	return response
+
+## Android：把 nav 请求交给系统网络栈代发；返回空字典表示原生通道不可用，调用方自行回落。
+func _fetch_nav_via_android(cookie_header: String) -> Dictionary:
+	var tree = Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return {}
+	var plugin = Engine.get_singleton("GDMusicBackgroundAudio")
+	if plugin == null or not plugin.has_method("has_java_method"):
+		return {}
+	if not plugin.has_java_method("httpGetWithCookie"):
+		return {}
+	if not plugin.is_connected("media_control", _on_native_http_result):
+		plugin.connect("media_control", _on_native_http_result)
+
+	var request_id := "nav-%d" % Time.get_ticks_usec()
+	_native_http_pending[request_id] = {"done": false, "body": ""}
+	plugin.httpGetWithCookie("https://api.bilibili.com/x/web-interface/nav", request_id, cookie_header)
+
+	var deadline := Time.get_ticks_msec() + 9000
+	while Time.get_ticks_msec() < deadline:
+		var snapshot: Dictionary = _native_http_pending.get(request_id, {})
+		if snapshot.is_empty() or bool(snapshot.get("done", false)):
+			break
+		var tick: SceneTreeTimer = tree.create_timer(0.05)
+		await tick.timeout
+
+	var finished: Dictionary = _native_http_pending.get(request_id, {})
+	_native_http_pending.erase(request_id)
+	if finished.is_empty() or not bool(finished.get("done", false)):
+		return {}
+	var parsed = JSON.parse_string(str(finished.get("body", "")))
+	if not (parsed is Dictionary):
+		return {}
+	var data: Dictionary = parsed.get("data", {}) if parsed.get("data") is Dictionary else {}
+	return {
+		"is_login": bool(data.get("isLogin", false)),
+		"uname": str(data.get("uname", "")),
+		"mid": _int_id(data.get("mid", 0)),
+		"error": "",
+	}
+
+## 原生通道回包，格式 `http_result:<请求号>:<base64 body>:<base64 headers>`。
+func _on_native_http_result(action: String) -> void:
+	var prefix := "http_result:"
+	if not action.begins_with(prefix):
+		return
+	var rest := action.substr(prefix.length())
+	var split_at := rest.find(":")
+	if split_at <= 0:
+		return
+	var request_id := rest.substr(0, split_at)
+	if not _native_http_pending.has(request_id):
+		return
+	var payload := rest.substr(split_at + 1)
+	# 关心的是 body：后面即便跟着 headers 段，也只取到第一个冒号之前。
+	var body_at := payload.find(":")
+	var body_b64 := payload if body_at < 0 else payload.substr(0, body_at)
+	_native_http_pending[request_id] = {
+		"done": true,
+		"body": Marshalls.base64_to_utf8(body_b64),
+	}

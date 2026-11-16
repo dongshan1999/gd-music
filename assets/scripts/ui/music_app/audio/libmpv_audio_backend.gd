@@ -43,10 +43,61 @@ func _init(host: Node = null) -> void:
 		_player = null
 		return
 
+	_apply_system_ca_bundle()
 	_available = true
 
 
 # ── 工厂探测 ──────────────────────────────────────────────
+
+## Android 上 ffmpeg 的 mbedTLS 后端不会自动加载系统信任库：
+## libavformat/tls_mbedtls.c 里只有 `if (ca_file)` 分支去解析证书，写死的
+## 默认路径又都只适用于桌面发行版。于是 Android 上所有 HTTPS 播放都会报
+## "TLS certificate verification failed"，随后的失败清理还会触发 fdsan abort
+## 直接把应用带走。系统证书按文件放在下面两个目录，这里拼成单个 PEM bundle 交给 mpv。
+const SYSTEM_CA_DIRS := [
+	"/apex/com.android.conscrypt/cacerts",
+	"/system/etc/security/cacerts",
+]
+const CA_BUNDLE_PATH := "user://tls/ca-bundle.pem"
+
+
+func _apply_system_ca_bundle() -> void:
+	if OS.get_name() != "Android":
+		return
+	var bundle_path := _build_ca_bundle()
+	if bundle_path.is_empty():
+		push_warning("gdmpv：未找到系统 CA 证书，HTTPS 播放会失败")
+		return
+	_player.set_tls_ca_file(bundle_path)
+
+
+## 把系统证书目录里的 PEM 拼成一个 bundle。目录本身不支持以目录形式传给
+## mbedTLS，只能给单个文件。设备升级系统证书后 bundle 内容会变，故每次启动重建。
+func _build_ca_bundle() -> String:
+	var joined := PackedByteArray()
+	for dir_path in SYSTEM_CA_DIRS:
+		var dir := DirAccess.open(dir_path)
+		if dir == null:
+			continue
+		for file_name in dir.get_files():
+			var bytes := FileAccess.get_file_as_bytes(dir_path.path_join(file_name))
+			if bytes.is_empty():
+				continue
+			joined.append_array(bytes)
+			joined.append(10)
+	if joined.is_empty():
+		return ""
+	var target := ProjectSettings.globalize_path(CA_BUNDLE_PATH)
+	var err := DirAccess.make_dir_recursive_absolute(target.get_base_dir())
+	if err != OK and err != ERR_ALREADY_EXISTS:
+		return ""
+	var file := FileAccess.open(target, FileAccess.WRITE)
+	if file == null:
+		return ""
+	file.store_buffer(joined)
+	file.close()
+	return target
+
 
 func is_available() -> bool:
 	return _available

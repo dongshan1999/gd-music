@@ -43,7 +43,12 @@ func request_bytes(host: Node, url: String, timeout_seconds: float, prefix: Stri
 
 	_seq += 1
 	var request_id := "%s-%d" % [prefix, _seq]
-	_pending[request_id] = {"done": false, "payload": PackedByteArray(), "error": ""}
+	_pending[request_id] = {
+		"done": false,
+		"payload": PackedByteArray(),
+		"headers": PackedStringArray(),
+		"error": "",
+	}
 	plugin.httpGet(target, request_id)
 
 	var tree: SceneTree = host.get_tree()
@@ -64,7 +69,12 @@ func request_bytes(host: Node, url: String, timeout_seconds: float, prefix: Stri
 	if not error_text.is_empty():
 		failed["error"] = error_text
 		return failed
-	return {"ok": true, "bytes": finished.get("payload", PackedByteArray()), "error": ""}
+	return {
+		"ok": true,
+		"bytes": finished.get("payload", PackedByteArray()),
+		"headers": finished.get("headers", PackedStringArray()),
+		"error": "",
+	}
 
 func _on_media_control(action: String) -> void:
 	var is_result := action.begins_with(RESULT_PREFIX)
@@ -79,9 +89,15 @@ func _on_media_control(action: String) -> void:
 	if not _pending.has(request_id):
 		return
 	if is_result:
+		var payload_part := rest.substr(split_at + 1)
+		# 新协议是 `<body>:<headers>`；老插件只回 body，取不到冒号就按纯 body 处理。
+		var extra_at := payload_part.find(":")
+		var body_b64 := payload_part if extra_at < 0 else payload_part.substr(0, extra_at)
+		var headers_b64 := "" if extra_at < 0 else payload_part.substr(extra_at + 1)
 		_pending[request_id] = {
 			"done": true,
-			"payload": Marshalls.base64_to_raw(rest.substr(split_at + 1)),
+			"payload": Marshalls.base64_to_raw(body_b64),
+			"headers": _decode_header_lines(headers_b64),
 			"error": "",
 		}
 		return
@@ -90,3 +106,14 @@ func _on_media_control(action: String) -> void:
 		"payload": PackedByteArray(),
 		"error": rest.substr(split_at + 1),
 	}
+
+## 把 Java 侧回传的 base64 头部文本拆成 `Name: value` 行，供 Set-Cookie 解析使用。
+func _decode_header_lines(encoded: String) -> PackedStringArray:
+	var lines := PackedStringArray()
+	if encoded.is_empty():
+		return lines
+	for line in Marshalls.base64_to_utf8(encoded).split("\n", false):
+		var trimmed := line.strip_edges()
+		if not trimmed.is_empty():
+			lines.append(trimmed)
+	return lines

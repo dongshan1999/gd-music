@@ -55,11 +55,6 @@ public final class GDMusicBackgroundService extends Service {
     public static final String EXTRA_ARTWORK = "artwork";
     /** 由 Godot 侧发起的 HTTPS GET：Godot 自带的 HTTPRequest 在部分机型上
      *  连 request_completed 超时都不触发，登录等关键请求改走系统网络栈。 */
-    public static final String ACTION_HTTP_GET = "com.gdmusic.android.action.HTTP_GET";
-    public static final String EXTRA_HTTP_URL = "http_url";
-    public static final String EXTRA_HTTP_REQUEST_ID = "http_request_id";
-    private static final int HTTP_CONNECT_TIMEOUT_MS = 8000;
-    private static final int HTTP_READ_TIMEOUT_MS = 8000;
 
     private static final int NOTIFICATION_ID = 7301;
     // Versioned so devices that already created the old LOW-importance
@@ -111,15 +106,11 @@ public final class GDMusicBackgroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent == null ? ACTION_START : intent.getAction();
-        // 网络上代发：与播放状态无关，投递后台线程后继续走下面的 startForeground
-        //（服务可能正是被这次请求拉起，5 秒时限不能跳）。
-        if (ACTION_HTTP_GET.equals(action) && intent != null) {
-            String httpUrl = intent.getStringExtra(EXTRA_HTTP_URL);
-            String httpRequestId = intent.getStringExtra(EXTRA_HTTP_REQUEST_ID);
-            if (httpUrl != null && httpRequestId != null) {
-                fetchHttpInBackground(httpUrl, httpRequestId);
-            }
-        }
+        Log.i(TAG, "onStartCommand action=" + action + " startId=" + startId);
+        // 5 秒约束必须在这里就满足。下面的 action 分支里任何异常或提前 return
+        // 都会让系统抛出 ForegroundServiceDidNotStartInTimeException 杀掉进程，
+        // 而且崩溃现场看起来和触发它的播放操作毫无关系。
+        publishForeground("entry");
         if (intent != null) {
             String nextTitle = intent.getStringExtra(EXTRA_TITLE);
             String nextArtist = intent.getStringExtra(EXTRA_ARTIST);
@@ -169,9 +160,11 @@ public final class GDMusicBackgroundService extends Service {
         } else if (ACTION_MEDIA_PREVIOUS.equals(action)) {
             GDMusicBackgroundAudioPlugin.dispatchMediaControl(MEDIA_PREVIOUS);
         } else if (ACTION_MEDIA_STOP.equals(action)) {
+            // 只回传信号；真正的 stopSelf 放到 startForeground 之后。
+            // 服务是用 startForegroundService() 拉起的，若这条分支直接 return，
+            // 5 秒内没人调 startForeground，系统会抛
+            // ForegroundServiceDidNotStartInTimeException 把整个进程杀掉。
             GDMusicBackgroundAudioPlugin.dispatchMediaControl(MEDIA_STOP);
-            stopSelf();
-            return START_NOT_STICKY;
         } else if (ACTION_PAUSE.equals(action)) {
             paused = true;
             releaseAudioFocus();
@@ -186,67 +179,23 @@ public final class GDMusicBackgroundService extends Service {
             acquireWakeLock();
         }
 
-        // Android requires a foreground service to call startForeground promptly.
-        // Always publish the notification before touching MediaSession state.
-        Notification notification = buildNotification();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-            );
-        } else {
-            startForeground(NOTIFICATION_ID, notification);
-        }
+        // 状态已更新，重发一次通知让卡片反映最新标题/封面/进度。
+        publishForeground("tail");
         updateMediaSession();
-        return START_STICKY;
-    }
 
-    /** 在后台线程发一条 GET，把结果以 `http_result:<id>:<base64>` 回传给 Godot。 */
-    private void fetchHttpInBackground(final String url, final String requestId) {
-        Thread worker = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                String resultAction;
-                try {
-                    java.net.HttpURLConnection connection =
-                            (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
-                    connection.setRequestMethod("GET");
-                    connection.setConnectTimeout(HTTP_CONNECT_TIMEOUT_MS);
-                    connection.setReadTimeout(HTTP_READ_TIMEOUT_MS);
-                    connection.setRequestProperty("User-Agent",
-                            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36");
-                    connection.setRequestProperty("Referer", "https://www.bilibili.com/");
-                    int status = connection.getResponseCode();
-                    java.io.InputStream stream = (status >= 200 && status < 300)
-                            ? connection.getInputStream()
-                            : connection.getErrorStream();
-                    // 必须按字节读：封面是 JPEG/PNG，按行读文本会把二进制内容拆坏。
-                    java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
-                    if (stream != null) {
-                        byte[] chunk = new byte[8192];
-                        int read;
-                        while ((read = stream.read(chunk)) != -1) {
-                            buffer.write(chunk, 0, read);
-                        }
-                        stream.close();
-                    }
-                    connection.disconnect();
-                    String encoded = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP);
-                    resultAction = "http_result:" + requestId + ":" + encoded;
-                } catch (Exception error) {
-                    resultAction = "http_error:" + requestId + ":" + error.getClass().getSimpleName();
-                }
-                final String finalAction = resultAction;
-                new Handler(Looper.getMainLooper()).post(new Runnable() {
-                    @Override
-                    public void run() {
-                        GDMusicBackgroundAudioPlugin.dispatchMediaControl(finalAction);
-                    }
-                });
+        if (ACTION_MEDIA_STOP.equals(action)) {
+            // 已经满足「startForegroundService 后必须 startForeground」的约束，
+            // 现在可以安全地下前台并让服务退出。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
             }
-        }, "gdmusic-http");
-        worker.start();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        return START_STICKY;
     }
 
     @Override
@@ -402,6 +351,23 @@ public final class GDMusicBackgroundService extends Service {
     private void releaseWakeLock() {
         if (wakeLock != null && wakeLock.isHeld()) {
             wakeLock.release();
+        }
+    }
+
+    /** 发布（或刷新）前台通知。异常一律吞掉并记日志：
+     *  在这里抛出去同样会漏掉 startForeground，代价是整个进程被杀。 */
+    @SuppressWarnings("deprecation")
+    private void publishForeground(String where) {
+        try {
+            Notification notification = buildNotification();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification,
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Throwable error) {
+            Log.e(TAG, "startForeground failed at " + where, error);
         }
     }
 

@@ -71,6 +71,10 @@ public:
 	// 音量 0.0 ~ 1.0
 	void set_volume(double p_ratio);
 	double get_volume() const;
+
+	// 指定 CA 证书 bundle（PEM）。ffmpeg 的 mbedTLS 后端只在显式给出 ca_file 时
+	// 才加载证书，系统默认路径在 Android 上不存在；不设置则所有 HTTPS 校验失败。
+	void set_tls_ca_file(const String &p_path);
 };
 
 } // namespace godot

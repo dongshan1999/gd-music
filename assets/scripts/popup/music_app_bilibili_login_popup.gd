@@ -38,6 +38,13 @@ var _is_bound := false
 var _is_logged_in := false
 
 func setup(controller, action_controller = null) -> void:
+	# 弹窗节点会被复用，setup() 可能被重复调用（页面重建后旧按钮再触发一次）。
+	# 重建 controller 会让上一次仍在 await 的协程连同它注册的 media_control 连接
+	# 一起被释放，表现为二维码请求永远等不到回包，也不会超时兜底。
+	if _login_controller != null:
+		if _qrcode_key.is_empty() and not _is_busy:
+			_request_qrcode()
+		return
 	_controller = controller
 	_action_controller = action_controller
 	_login_controller = LoginControllerScript.new(controller)
@@ -191,7 +198,7 @@ func _on_poll_timeout() -> void:
 		LoginControllerScript.STATE_SUCCESS:
 			_stop_polling()
 			hint_label.text = "登录成功，正在保存凭据…"
-			await _apply_cookie(str(result.get("cookie", "")))
+			await _apply_cookie(str(result.get("cookie", "")), true)
 		_:
 			_stop_polling()
 			hint_label.text = str(_login_controller.last_error) if not _login_controller.last_error.is_empty() else "登录状态异常，请刷新二维码。"
@@ -205,12 +212,12 @@ func _on_apply_pressed() -> void:
 		return
 	await _apply_cookie(cookie_text)
 
-func _apply_cookie(cookie_header: String) -> void:
+func _apply_cookie(cookie_header: String, trusted: bool = false) -> void:
 	if _is_busy:
 		return
 	_is_busy = true
 	hint_label.text = "正在校验登录凭据…"
-	var result: Dictionary = await _login_controller.apply_cookie(cookie_header)
+	var result: Dictionary = await _login_controller.apply_cookie(cookie_header, trusted)
 	_is_busy = false
 	if bool(result.get("ok", false)):
 		var uname := str(result.get("uname", "")).strip_edges()

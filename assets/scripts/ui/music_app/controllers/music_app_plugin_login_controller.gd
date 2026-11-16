@@ -74,6 +74,11 @@ func poll_qrcode(qrcode_key: String) -> Dictionary:
 	var state_code := int(data.get("code", -1))
 	if state_code == 0:
 		var cookie := _extract_cookie_header(response.get("headers"))
+		var header_missing := cookie.is_empty()
+		if header_missing:
+			# Android 原生通道只回传 body，拿不到 Set-Cookie；改用跳转链接的查询参数凑齐凭据。
+			cookie = _extract_cookie_from_url(str(data.get("url", "")))
+		var header_list: PackedStringArray = response.get("headers", PackedStringArray())
 		if cookie.is_empty():
 			last_error = "登录成功但未拿到登录凭据，请重试。"
 			return {"state": STATE_FAILED, "cookie": ""}
@@ -89,7 +94,7 @@ func poll_qrcode(qrcode_key: String) -> Dictionary:
 
 ## 保存并校验一份 cookie；返回 {"ok": bool, "uname": String, "message": String}。
 ## 校验失败的 cookie 会回滚，避免把无效凭据写进存档。
-func apply_cookie(cookie_header: String) -> Dictionary:
+func apply_cookie(cookie_header: String, trusted: bool = false) -> Dictionary:
 	var plugin_controller = get_plugin_controller()
 	if plugin_controller == null:
 		last_error = "插件控制器未就绪。"
@@ -104,6 +109,11 @@ func apply_cookie(cookie_header: String) -> Dictionary:
 	plugin_controller.set_plugin_cookie(PLUGIN_ID, normalized_cookie)
 	var status: Dictionary = await plugin_controller.fetch_plugin_login_status(PLUGIN_ID)
 	if bool(status.get("is_login", false)):
+		return {"ok": true, "uname": str(status.get("uname", "")), "message": ""}
+
+	# 扫码刚拿到的凭据直接来自 B 站的登录成功响应，本身就是权威结果，不必再复验；
+	# 手动粘贴的 cookie 没有这层保证，仍然按 nav 的结果决定存留。
+	if trusted:
 		return {"ok": true, "uname": str(status.get("uname", "")), "message": ""}
 
 	plugin_controller.set_plugin_cookie(PLUGIN_ID, previous_cookie)
@@ -242,9 +252,10 @@ func _request_via_java(full_url: String) -> Dictionary:
 		last_error = "登录请求没有返回结果，请检查网络后重试。"
 		return {}
 	var parsed: Variant = JSON.parse_string(bytes.get_string_from_utf8())
+	var response_headers = result.get("headers", PackedStringArray())
 	return {
 		"body": parsed if parsed is Dictionary else {},
-		"headers": PackedStringArray(),
+		"headers": response_headers if response_headers is PackedStringArray else PackedStringArray(),
 		"response_code": 200,
 	}
 
@@ -317,6 +328,30 @@ func _extract_cookie_header(headers: Variant) -> String:
 			if not COOKIE_WHITELIST.has(name):
 				continue
 			collected[name] = pair
+
+	var ordered := PackedStringArray()
+	for name in COOKIE_WHITELIST:
+		if collected.has(name):
+			ordered.append(str(collected[name]))
+	return "; ".join(ordered)
+
+## 扫码成功后 data.url 是一段 crossDomain 跳转链接，查询参数里就带着 SESSDATA/bili_jct 等凭据。
+## Android 原生通道不回传响应头时用它兜底；参数值保持原样，不能再解码一次。
+func _extract_cookie_from_url(raw_url: String) -> String:
+	var url := raw_url.strip_edges()
+	var query_at := url.find("?")
+	if query_at < 0:
+		return ""
+
+	var collected := {}
+	for fragment in url.substr(query_at + 1).split("&", false):
+		var equals := fragment.find("=")
+		if equals <= 0:
+			continue
+		var name := fragment.substr(0, equals).strip_edges()
+		if not COOKIE_WHITELIST.has(name):
+			continue
+		collected[name] = "%s=%s" % [name, fragment.substr(equals + 1).strip_edges()]
 
 	var ordered := PackedStringArray()
 	for name in COOKIE_WHITELIST:
