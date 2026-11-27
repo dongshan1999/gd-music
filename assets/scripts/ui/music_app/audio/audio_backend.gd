@@ -17,6 +17,8 @@ signal finished
 signal state_changed(playing: bool)
 ## 后端内部错误（初始化失败、解码失败等）。
 signal error_occurred(message: String)
+## 播放列表游标变化。只有把列表下放给后端的实现才会发。
+signal playlist_position_changed(position: int)
 
 ## 与 `AudioStreamPlayer.stream` 对齐。
 ## libmpv 后端不真正使用该字段（它接的是 URL），保留只为兼容现有调用点。
@@ -79,3 +81,36 @@ func has_stream() -> bool:
 ## 后端是否可用。libmpv 未编译/未加载时返回 false，工厂据此回退。
 func is_available() -> bool:
 	return true
+
+# ── 可选能力：播放列表下放 ────────────────────────────────
+#
+# 不支持的后端保持默认实现（返回 false / 空操作），controller 会自动回退到
+# 「播完由 GDScript 切下一首」的老路径。libmpv 后端支持，于是后台（息屏/
+# 切后台、引擎主循环停摆）时由 mpv 自己把列表推进下去。
+
+## 是否支持把整条播放列表交给后端自己推进。
+func supports_playlist() -> bool:
+	return false
+
+## 往当前播放列表末尾追加一首（不打断正在播的歌）。
+## 返回 OK 表示确实加进了后端列表；不支持列表的后端返回 ERR_UNAVAILABLE。
+func append_to_playlist(_url: String) -> int:
+	return ERR_UNAVAILABLE
+
+func clear_playlist() -> void:
+	pass
+
+## mode 取值与 MusicAppStateData.PlaybackMode 一致：0=列表循环 1=单曲循环 2=随机。
+func set_playlist_mode(_mode: int) -> void:
+	pass
+
+## 后端列表里的当前游标，-1 表示没有列表。
+func get_playlist_position() -> int:
+	return -1
+
+func get_playlist_count() -> int:
+	return 0
+
+## 当前播放是否已经由后端列表接管（playlist 里不止一首且正在用列表推进）。
+func is_playlist_active() -> bool:
+	return false

@@ -37,6 +37,11 @@ func set_playback_mode(value: int, _persist_state: bool = true) -> void:
 		return
 
 	super.set_playback_mode(clamped_mode)
+	# 播放模式必须同步给 mpv：接管期间 loop-file / loop-playlist 都在 native 侧，
+	# 只改 GDScript 的状态会让「单曲循环 → 列表循环」卡在同一首出不来。
+	var state_controller = get_playback_state_controller()
+	if state_controller != null and state_controller.has_method("apply_streaming_playlist_mode"):
+		state_controller.apply_streaming_playlist_mode(clamped_mode)
 
 ## 循环切换播放模式，并返回切换后的值。
 func cycle_playback_mode() -> int:
@@ -59,9 +64,13 @@ func set_playback_queue(track_ids: Array[String], start_queue_index: int = 0) ->
 	var clamped_queue_index := clampi(start_queue_index, 0, resolved_track_ids.size() - 1)
 	var current_track_id := resolved_track_ids[clamped_queue_index]
 
+	var previous_track_ids := get_playback_track_ids()
 	set_playback_track_ids(resolved_track_ids)
 	set_playback_queue_index(clamped_queue_index)
 	set_selected_track_id(current_track_id)
+	# 只在列表内容真的变了时通知界面；同列表换曲只改游标，由播放事件负责刷新。
+	if previous_track_ids != resolved_track_ids:
+		notify_playback_queue_changed()
 	return true
 
 ## 清空播放列表并复位游标。
@@ -71,6 +80,9 @@ func clear_playback_queue() -> void:
 	set_selected_track_id("")
 	set_is_playing(false)
 	request_audio_sync()
+	# 清空后没有 track，Started/Finished/Progress 三个事件都发不出来，
+	# 播放列表弹窗和迷你播放器只能靠这个事件回到空态。
+	notify_playback_queue_changed()
 
 ## 基于单首曲目构建播放列表。
 func set_single_track_queue(track_id: String) -> bool:
@@ -167,6 +179,7 @@ func remove_track_from_queue(queue_index: int) -> bool:
 	if is_removing_current:
 		set_elapsed_seconds(_get_preview_start_for_track_id(next_queue[next_queue_index]))
 	request_audio_sync()
+	notify_playback_queue_changed()
 	return true
 
 ## 根据当前曲目获取默认起播进度。
@@ -191,6 +204,7 @@ func append_tracks_to_queue(track_ids: Array[String]) -> int:
 
 	if appended_count > 0:
 		set_playback_track_ids(next_queue)
+		notify_playback_queue_changed()
 	return appended_count
 
 ## 将单曲放到播放队列顶部并立即切到该曲目。
@@ -207,6 +221,7 @@ func play_track_at_queue_top(track_id: String, autoplay: bool = true) -> bool:
 
 	next_queue.push_front(resolved_track_id)
 	set_playback_track_ids(next_queue)
+	notify_playback_queue_changed()
 	return play_queue_index(0, autoplay)
 
 ## 返回播放模式对应的文案 key。

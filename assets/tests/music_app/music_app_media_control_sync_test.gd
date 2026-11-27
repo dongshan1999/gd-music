@@ -38,7 +38,7 @@ func _run() -> void:
 	TranslationServer.set_locale("zh_CN")
 	# 存档重定向到缓存目录，别碰真实存档。
 	DX.save.save_path = OS.get_cache_dir().path_join("gdmusic-media-sync-test/data.json")
-	DX.save.data = DX_SaveData.new()
+	DX.save.reset_data()
 
 	var packed: PackedScene = load(SHOWCASE_SCENE)
 	_check(packed != null, "展示场景可加载")
@@ -131,6 +131,20 @@ func _run() -> void:
 			label != null and label.text.contains("媒体同步测试"),
 			"迷你播放器刷新到了测试曲目（实际：%s）" % ("" if label == null else label.text)
 		)
+
+	# 7.5) Android 前台服务已经绕过 Godot 通过 socket 直接命令了 mpv，回传 applied:
+	# 时必须只同步界面状态 —— 再下发一次命令就会出现「按一下跳两首」。
+	_events.clear()
+	_audio.set_is_playing(true)
+	await get_tree().process_frame
+	_events.clear()
+	_audio._on_background_media_control("applied:pause")
+	await get_tree().process_frame
+	_check(not _audio.is_playing(), "applied:pause 只把状态同步为暂停")
+	_check(_events.size() >= 1, "applied 前缀也会通知界面刷新")
+	_audio._on_background_media_control("applied:play")
+	await get_tree().process_frame
+	_check(_audio.is_playing(), "applied:play 只把状态同步为播放")
 
 	# 8) App 在后台连按几下时，deferred 刷新要合并成一次
 	_events.clear()

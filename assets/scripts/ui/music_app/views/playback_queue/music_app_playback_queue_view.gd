@@ -137,6 +137,9 @@ func _clear_queue() -> void:
 	if _queue_controller == null:
 		return
 	_queue_controller.clear_queue()
+	# 清空后队列视图必须自己重刷：播放列表控制器在无曲目时发不出
+	# Started/Finished/Progress 事件，界面不会自动回来。
+	refresh()
 
 func _play_queue_track(queue_index: int) -> void:
 	if _queue_controller == null:
@@ -150,6 +153,7 @@ func _remove_queue_track(queue_index: int) -> void:
 	if _queue_controller == null:
 		return
 	_queue_controller.remove_queue_track(queue_index)
+	refresh()
 
 ## 将滚动位置定位到当前播放的队列项。
 func _scroll_to_current_row() -> void:

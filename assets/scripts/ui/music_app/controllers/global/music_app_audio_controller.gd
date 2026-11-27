@@ -7,6 +7,7 @@ const MusicAppScriptPathsType := preload("res://assets/scripts/constants/music_a
 const PlaybackStartedEventScript := preload(MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_STARTED_EVENT)
 const PlaybackFinishedEventScript := preload(MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_FINISHED_EVENT)
 const PlaybackProgressChangedEventScript := preload(MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_PROGRESS_CHANGED_EVENT)
+const PlaybackQueueChangedEventScript := preload(MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_QUEUE_CHANGED_EVENT)
 const M4ADecoderScript := preload("res://assets/scripts/audio/music_app_m4a_decoder.gd")
 const FFMPEG_CACHE_DIR := "gdmusic-ffmpeg-audio"
 ## SAF 本地曲目落盘缓存目录：mpv 只认文件系统路径，需先把授权目录里的文件读出来。
@@ -57,6 +58,36 @@ var _background_action_key := ""
 var _background_action_at_msec := 0
 ## Android 13+ 通知权限只申请一次。
 var _notification_permission_requested := false
+
+## ── 播放列表下放（mpv 自管）────────────────────────────────────
+## 息屏/切后台时 Android 会暂停 Godot 的 GL 线程：主循环不走、call_deferred 全部积压，
+## GDScript 收不到 mpv 的 finished，表现为「一首播完就静音停住，亮屏回来也不切」。
+## 所以把「下一首是谁」下放给 mpv 的播放列表（append-play 边播边追加），由 mpv
+## 自己在后台续播；GDScript 只负责把队列游标对齐回来。
+## 表项含义：_streaming_playlist_queue_indices[i] = mpv 列表第 i 项对应的队列下标。
+## 不能退化成 origin + pos 的线性映射：解析失败被跳过的曲目不会进表。
+var _streaming_playlist_queue_indices: Array[int] = []
+## 预取协程的失效令牌：切歌/清空/放弃接管时自增，旧协程看到令牌变了就自行退出。
+var _streaming_playlist_prefetch_token := 0
+## 本次预取还要追加哪些队列下标（顺序已按播放模式排好）。
+## 单独存一份而不是用「上一个下标 + 1」：随机模式下顺序是洗牌后的。
+## 预取被暂停/单轮上限/网络失败打断时它保留下来，tick 里能接着补。
+var _streaming_playlist_pending_indices: Array[int] = []
+## 预取协程是否正在跑：tick 每秒都会尝试续跑，不能重复拉起同一份。
+var _streaming_playlist_prefetching := false
+## mpv 列表跳转的稳定期：刚下发 play_playlist_index 后游标要几帧才生效，
+## 这段时间内不做「mpv 游标 → 队列游标」的反向同步，否则会自己把游标拉回去。
+var _playlist_sync_guard_until_msec := 0
+const PLAYLIST_SYNC_GUARD_MSEC := 700
+## 一次最多往 mpv 里预取多少首，避免上千首的歌单一次性打满网络与内存。
+const STREAMING_PLAYLIST_PREFETCH_LIMIT := 32
+## _apply_streaming_playlist_jump() 的三态返回值。
+const PLAYLIST_JUMP_NONE := 0
+const PLAYLIST_JUMP_APPLIED := 1
+const PLAYLIST_JUMP_RELEASED := 2
+## 与 MusicAppStateData.PlaybackMode.SHUFFLE 对齐；随机顺序必须由 GDScript 决定，
+## 交给 mpv 的 playlist-shuffle 就没法把游标映射回队列了。
+const PLAYLIST_MODE_SHUFFLE := 2
 ## 通知栏封面：当前曲目的封面来源与已下载字节缓存。
 var _notification_artwork_source := ""
 ## 上一次推过封面的曲目 id；换到没有封面的曲目时要主动清空，避免沿用上一首的图。
@@ -132,6 +163,10 @@ func bind_background_audio_controls() -> void:
 
 ## 将 Android 媒体会话操作映射到同一套播放队列状态。
 func _on_background_media_control(action: String) -> void:
+	if action.begins_with("applied:"):
+		# 前台服务已经通过 unix socket 把命令直接下发给 mpv 了，这里只同步界面状态。
+		_sync_state_after_external_command(action.trim_prefix("applied:"))
+		return
 	# 锁屏/通知栏拖动进度条：服务回传 `seek_to:<毫秒>`。
 	# 同样不能只靠 seek_to_elapsed_seconds()：它命中「已加载同一首」分支才会直接 seek，
 	# 否则走 request_audio_sync() 的 deferred 链路，后台主循环不推进时拖了等于没拖。
@@ -189,6 +224,27 @@ func _on_background_media_control(action: String) -> void:
 	# 媒体按钮改完状态后必须补一次界面事件：mini player 和播放页只订阅
 	# PlaybackStarted/Finished/ProgressChanged 三条信号，不会自己轮询播放队列。
 	# 缺这一步的表现就是「灵动岛/通知栏已经换了歌或暂停了，App 里还是旧的」。
+	_schedule_remote_ui_refresh()
+
+## 通知栏/耳机/锁屏已经把命令直接下发给了 mpv（不经过 Godot），这里只对齐界面状态。
+## 不再对播放器下命令：命令已经生效，重复下发会导致「按一次跳两首」。
+func _sync_state_after_external_command(action: String) -> void:
+	match action:
+		"play":
+			if not is_playing():
+				set_is_playing(true)
+		"pause":
+			if is_playing():
+				set_is_playing(false)
+		"toggle":
+			set_is_playing(not is_playing())
+		"next", "previous":
+			var player: Variant = _get_active_player()
+			if player != null and _is_streaming_playlist_active(player):
+				_sync_queue_from_playlist(player)
+		"stop":
+			if is_playing():
+				set_is_playing(false)
 	_schedule_remote_ui_refresh()
 
 ## 请求一次「App 外部入口触发」的界面刷新。
@@ -451,6 +507,16 @@ func tick_playback_progress() -> void:
 		# return（它拿不到 track），队列被清空后的空态由页面自己的列表刷新负责。
 		return
 
+	# 通知栏/耳机/锁屏可能让 mpv 自己切了歌（走的是 socket + playlist-next），
+	# GDScript 完全没参与，只能靠这里把队列游标反向对齐回来。
+	if _is_streaming_playlist_active(audio_player) and Time.get_ticks_msec() >= _playlist_sync_guard_until_msec:
+		_sync_queue_from_playlist(audio_player)
+		# 预取是异步的：暂停、单轮上限、解析失败都会让它提前收工。
+		# 这里兜底续跑，否则长队列播到预取窗口末尾，mpv 的循环列表会绕回
+		# 窗口第一首，队列游标跟着跳回前面。
+		if not _streaming_playlist_pending_indices.is_empty() and not _streaming_playlist_prefetching and is_playing():
+			call_deferred("_prefetch_streaming_playlist", audio_player, _audio_sync_request_id, _streaming_playlist_prefetch_token)
+
 	# 兜底：通知栏/锁屏/灵动岛/耳机改过曲目或播放态时，这里把界面补刷一次。
 	# 放在下面几个提前 return 之前，否则「后台按了暂停再回到 App」这类
 	# 恰好没有进度可推的时刻，界面会一直停在旧的播放图标上。
@@ -487,6 +553,13 @@ func on_audio_finished(source_player: Node = null) -> void:
 		return
 	_pending_seek_track_key = ""
 	_pending_seek_until_msec = 0
+	# 播放列表下放给 mpv 时，一首播完 mpv 已经在放下一首了：
+	# 这里只把队列游标对齐回去，绝不能再调 advance_after_finish()，
+	# 否则就是双重切歌（mpv 播第 2 首，GDScript 又把游标推进到第 3 首）。
+	# _sync_queue_from_playlist() 内部已在游标真的变化时补发 Finished/Started，
+	# 这里只负责对齐，不再重复广播（否则播放历史会记两次）。
+	if _is_streaming_playlist_active(active_player) and _sync_queue_from_playlist(active_player):
+		return
 	_loaded_track_key = ""
 	# 后台连续加载失败时熔断，避免一次坏流把整队列在几十毫秒内全部跳过、
 	# 并顺带放大多次前台服务启动（Android 上就是闪退）。
@@ -502,6 +575,10 @@ func on_audio_finished(source_player: Node = null) -> void:
 
 ## 停止底层音频播放，并按需清空已挂载的音频流。
 func stop_audio_playback(clear_stream: bool) -> void:
+	# 停下就等于放弃「mpv 自管播放列表」的接管状态：映射表不清的话，
+	# 下一次装载会把旧下标当成新列表的位置，游标会整体错位。
+	_streaming_playlist_prefetch_token += 1
+	_streaming_playlist_queue_indices.clear()
 	var player: Variant = _get_active_player()
 	if player == null:
 		_stop_background_audio_service()
@@ -901,6 +978,21 @@ func _sync_streaming_playback(
 	desired_track_key: String,
 	sync_request_id: int
 ) -> void:
+	# 播放列表已下放给 mpv：游标由 mpv 自己推进，这里只能协调播放/暂停。
+	# 绝不能 stop + reload，那会掐断 mpv 的自动续播（后台正是靠它切歌）。
+	if _is_streaming_playlist_active(audio_player):
+		if _apply_streaming_playlist_jump(audio_player) == PLAYLIST_JUMP_RELEASED:
+			_release_streaming_playlist(audio_player)
+		else:
+			if not is_playing():
+				if audio_player.is_playing() and not _player_is_paused(audio_player):
+					set_elapsed_seconds(_get_audio_position_seconds())
+					_set_player_paused(audio_player, true)
+					_pause_background_audio_service()
+			elif _player_is_paused(audio_player):
+				_set_player_paused(audio_player, false)
+			return
+
 	# 已加载同一首歌：只协调播放/暂停，必要时补一次 seek。
 	if _loaded_track_key == desired_track_key and _player_has_stream(audio_player):
 		if not is_playing():
@@ -964,23 +1056,262 @@ func _sync_streaming_playback(
 		audio_player.seek(float(get_elapsed_seconds()))
 	_sync_track_duration_from_backend(track, audio_player)
 	_start_background_audio_service(track)
+	# 边播边把后续曲目追加进 mpv 的列表：息屏后主循环停了，靠 mpv 自己续播。
+	_start_streaming_playlist_prefetch(audio_player, sync_request_id)
 	_emit_playback_started(track)
 	_emit_playback_progress_changed(track)
+
+## 当前是否处于「mpv 自管播放列表」的接管状态。
+## 三个条件缺一不可：后端支持列表、列表已被 mpv 激活、映射表里有不止一首。
+func _is_streaming_playlist_active(player: Variant) -> bool:
+	if not _is_streaming_backend(player):
+		return false
+	if not player.has_method("is_playlist_active") or not player.is_playlist_active():
+		return false
+	return _streaming_playlist_queue_indices.size() > 1
+
+## 队列下标 → mpv 播放列表位置（-1 = 该曲没进列表）。
+func _playlist_position_for_queue_index(queue_index: int) -> int:
+	return _streaming_playlist_queue_indices.find(queue_index)
+
+## mpv 播放列表位置 → 队列下标（-1 = 越界或未映射）。
+func _queue_index_for_playlist_position(position: int) -> int:
+	if position < 0 or position >= _streaming_playlist_queue_indices.size():
+		return -1
+	return _streaming_playlist_queue_indices[position]
+
+## 队列游标被用户改到别的曲目时，优先让 mpv 自己跳过去（不 reload，后台也能生效）；
+## 目标不在列表里才放弃接管，由调用方回落到常规加载。
+func _apply_streaming_playlist_jump(player: Variant) -> int:
+	var playback_controller = get_playback_controller()
+	if playback_controller == null:
+		return PLAYLIST_JUMP_RELEASED
+	var target_queue_index: int = playback_controller.get_playback_queue_index()
+	var current_queue_index := _queue_index_for_playlist_position(int(player.get_playlist_position()))
+	if current_queue_index == target_queue_index:
+		return PLAYLIST_JUMP_NONE
+	var target_position := _playlist_position_for_queue_index(target_queue_index)
+	if target_position < 0:
+		return PLAYLIST_JUMP_RELEASED
+	player.play_playlist_index(target_position)
+	_playlist_sync_guard_until_msec = Time.get_ticks_msec() + PLAYLIST_SYNC_GUARD_MSEC
+	set_elapsed_seconds(0)
+	var target_track: TrackData = get_current_track()
+	_loaded_track_key = _get_track_playback_key(target_track) if target_track != null else ""
+	return PLAYLIST_JUMP_APPLIED
+
+## 放弃 mpv 列表接管：队列被整体替换、或点到了列表外的曲目。
+func _release_streaming_playlist(player: Variant) -> void:
+	_streaming_playlist_prefetch_token += 1
+	_streaming_playlist_queue_indices.clear()
+	if player != null and player.has_method("clear_playlist"):
+		player.clear_playlist()
+	_loaded_track_key = ""
+
+## 把队列游标对齐到 mpv 当前项；返回 false 表示映射不到（回落老路径）。
+## 游标真的变化时补发 Finished/Started：mpv 在后台自己切歌时 GDScript 完全没参与，
+## 播放历史、歌词页、迷你播放器都只认这两个事件，不补发就等于「静默换歌」。
+func _sync_queue_from_playlist(player: Variant, emit_events := true) -> bool:
+	var playback_controller = get_playback_controller()
+	if playback_controller == null:
+		return false
+	var track_ids: Array = playback_controller.get_playback_track_ids()
+	var target_queue_index := _queue_index_for_playlist_position(int(player.get_playlist_position()))
+	if target_queue_index < 0 or target_queue_index >= track_ids.size():
+		return false
+	var previous_track: TrackData = get_current_track()
+	if playback_controller.get_playback_queue_index() != target_queue_index:
+		playback_controller.set_playback_queue_index(target_queue_index)
+		playback_controller.set_selected_track_id(str(track_ids[target_queue_index]))
+		var next_track: TrackData = get_current_track()
+		if next_track != null:
+			# 自动切歌没走 GDScript 的加载路径，这个键必须跟着更新：
+			# 否则拖动进度条会被当成「换歌」而丢掉 seek。
+			_loaded_track_key = _get_track_playback_key(next_track)
+			if emit_events:
+				if previous_track != null and previous_track.id != next_track.id:
+					_emit_playback_finished(previous_track)
+				_start_background_audio_service(next_track)
+				_emit_playback_started(next_track)
+	set_elapsed_seconds(_get_audio_position_seconds())
+	return true
+
+## 播放模式变化时同步给 mpv。
+## 接管期间「单曲循环 / 列表循环」的语义完全由 native 侧决定：不推下去的话
+## 界面切了模式、实际播放还是旧模式 —— 单曲循环切到列表循环会一直卡在同一首。
+func apply_streaming_playlist_mode(mode: int) -> void:
+	var player: Variant = _get_active_player()
+	if player == null or not _is_streaming_backend(player):
+		return
+	if not _is_streaming_playlist_active(player):
+		return
+	if mode == PLAYLIST_MODE_SHUFFLE:
+		# 随机要重排整个列表，而 mpv 的 playlist-shuffle 会移动 playlist-pos、
+		# 把「列表位置 → 队列下标」的映射打乱。只能放弃接管、重新预取一遍洗牌顺序。
+		_streaming_playlist_prefetch_token += 1
+		_streaming_playlist_queue_indices.clear()
+		_streaming_playlist_pending_indices.clear()
+		request_audio_sync()
+		return
+	if player.has_method("set_playlist_mode"):
+		player.set_playlist_mode(mode)
+
+## 生成这次要追加进 mpv 的队列下标顺序。
+## LOOP_ALL / REPEAT_ONE 是「从当前曲往后、绕回开头」的整圈；
+## SHUFFLE 把其余曲目洗牌。顺序必须由 GDScript 决定，mpv 只负责照着播。
+func _build_streaming_playlist_plan(total: int, start_queue_index: int, mode: int) -> Array[int]:
+	var plan: Array[int] = []
+	if total <= 1:
+		return plan
+	if mode == PLAYLIST_MODE_SHUFFLE:
+		for index in range(total):
+			if index != start_queue_index:
+				plan.append(index)
+		plan.shuffle()
+		return plan
+	for index in range(start_queue_index + 1, total):
+		plan.append(index)
+	# 绕回列表开头：mpv 的 loop-playlist=inf 只在列表内部循环，少了这一段，
+	# 播到队列末尾会绕回「起播那首」而不是真正的下一首。
+	for index in range(0, start_queue_index):
+		plan.append(index)
+	return plan
+
+## 启动「边播边追加」：把后续曲目写进 mpv 的播放列表。
+func _start_streaming_playlist_prefetch(player: Variant, sync_request_id: int) -> void:
+	_streaming_playlist_prefetch_token += 1
+	_streaming_playlist_queue_indices.clear()
+	_streaming_playlist_pending_indices.clear()
+	if not _is_streaming_backend(player):
+		return
+	if not player.has_method("append_to_playlist") or not player.supports_playlist():
+		return
+	var playback_controller = get_playback_controller()
+	if playback_controller == null:
+		return
+	var mode: int = playback_controller.get_playback_mode()
+	var queue_index: int = playback_controller.get_playback_queue_index()
+	if queue_index < 0:
+		return
+	var track_ids: Array = playback_controller.get_playback_track_ids()
+	# mpv 此刻只有刚 load_source 的当前曲这一项，所以映射表从它开始。
+	_streaming_playlist_queue_indices = [queue_index]
+	_streaming_playlist_pending_indices = _build_streaming_playlist_plan(track_ids.size(), queue_index, mode)
+	if player.has_method("set_playlist_mode"):
+		player.set_playlist_mode(mode)
+	# 预取要走 await 解析直链，不能在加载路径里同步等它。
+	call_deferred("_prefetch_streaming_playlist", player, sync_request_id, _streaming_playlist_prefetch_token)
+
+## 预取协程：按 _streaming_playlist_pending_indices 的顺序逐首解析 URL 后追加进 mpv 列表。
+## 本地/下载曲目没有网络开销，可以一直补；需要网络解析的插件曲目单轮最多补
+## STREAMING_PLAYLIST_PREFETCH_LIMIT 首，剩下的留给 tick 续跑（否则千首歌单会
+## 一次性打爆插件接口）。
+##
+## 插件返回的请求头这里不往下传：mpv 的 http-header-fields 是全局属性，
+## 而 B 站每条直链的 referer 都带自己的 BV 号，混进同一个列表会互相覆盖。
+## 实测 B 站 CDN（upos / edge.mountaintoys）不校验 Referer、也不限 UA，
+## 裸 mpv 直接播直链能正常解出音轨，所以这里只按 url 追加。
+func _prefetch_streaming_playlist(player: Variant, sync_request_id: int, token: int) -> void:
+	if _streaming_playlist_prefetching:
+		return
+	_streaming_playlist_prefetching = true
+	var playback_controller = get_playback_controller()
+	if playback_controller == null or _streaming_playlist_queue_indices.is_empty():
+		_streaming_playlist_prefetching = false
+		return
+	var track_ids: Array = playback_controller.get_playback_track_ids()
+	var prefetched := 0
+	while not _streaming_playlist_pending_indices.is_empty():
+		if token != _streaming_playlist_prefetch_token or sync_request_id != _audio_sync_request_id:
+			_streaming_playlist_prefetching = false
+			return
+		if not is_playing():
+			_streaming_playlist_prefetching = false
+			return
+		var cursor := int(_streaming_playlist_pending_indices[0])
+		if cursor < 0 or cursor >= track_ids.size():
+			_streaming_playlist_pending_indices.pop_front()
+			continue
+		var track: TrackData = _get_base_controller().get_track_by_id(str(track_ids[cursor]))
+		if track == null:
+			_streaming_playlist_pending_indices.pop_front()
+			continue
+		var is_local := not track.file_path.is_empty() or track.plugin_id.is_empty()
+		if not is_local and prefetched >= STREAMING_PLAYLIST_PREFETCH_LIMIT:
+			_streaming_playlist_prefetching = false
+			return
+		var source: Dictionary = await _resolve_streaming_source(track, sync_request_id)
+		if token != _streaming_playlist_prefetch_token or sync_request_id != _audio_sync_request_id:
+			_streaming_playlist_prefetching = false
+			return
+		_streaming_playlist_pending_indices.pop_front()
+		var url := str(source.get("url", ""))
+		if url.is_empty():
+			continue
+		# 只有 mpv 真的收下才登记映射：失败也登记会让「列表位置 → 队列下标」
+		# 从此整体偏移一位，标题、点歌、游标全指向错误的曲目。
+		# 旧版 .so 的 append 返回 void（拿到的是 null），一律按成功处理；新版失败会给错误码。
+		var append_result: Variant = player.append_to_playlist(url)
+		if append_result is int and int(append_result) != OK:
+			continue
+		_streaming_playlist_queue_indices.append(cursor)
+		prefetched += 1
+		# 每 4 首同步一次标题表：后台自动切歌时通知栏要靠它换标题。
+		if _streaming_playlist_queue_indices.size() % 4 == 0:
+			_push_background_playlist_entries()
+	_push_background_playlist_entries()
+	_streaming_playlist_prefetching = false
+
+## 把 mpv 列表每一项的标题/艺人推给 Android 前台服务。
+## 息屏后 GDScript 不执行，通知栏标题只能由服务按 status 里的 playlist_pos 自己换。
+func _push_background_playlist_entries() -> void:
+	if OS.get_name() != "Android":
+		return
+	if _streaming_playlist_queue_indices.is_empty():
+		return
+	var plugin: Variant = _get_background_audio_plugin()
+	if plugin == null or not _plugin_has_java_method(plugin, "setPlaylistEntries"):
+		return
+	var playback_controller = get_playback_controller()
+	if playback_controller == null:
+		return
+	var track_ids: Array = playback_controller.get_playback_track_ids()
+	var base_controller = _get_base_controller()
+	var titles: Array[String] = []
+	var artists: Array[String] = []
+	for queue_index in _streaming_playlist_queue_indices:
+		var track: TrackData = null
+		if queue_index >= 0 and queue_index < track_ids.size():
+			track = base_controller.get_track_by_id(str(track_ids[queue_index]))
+		if track == null:
+			# 必须占位：这张表是按 mpv 的 playlist_pos 直接索引的，
+			# 少一项就会让后面所有标题整体前移。
+			titles.append("")
+			artists.append("")
+			continue
+		titles.append(track.get_display_title())
+		artists.append(track.artist if not track.artist.is_empty() else track.subtitle)
+	if titles.is_empty():
+		return
+	plugin.setPlaylistEntries(titles, artists)
 
 ## 解析流式后端要播放的来源：本地文件、已下载文件、或插件返回的直链。
 func _resolve_streaming_source(track: TrackData, sync_request_id: int) -> Dictionary:
 	if not track.file_path.is_empty():
-		var local_path := track.file_path
-		if _is_virtual_local_path(local_path):
-			local_path = _materialize_local_source(local_path)
-			if local_path.is_empty():
-				return {}
+		var local_path := _resolve_native_playable_path(track.file_path)
+		if local_path.is_empty():
+			return {}
 		return {"url": local_path, "headers": {}}
 	var downloads = _get_base_controller().get_download_controller()
 	if downloads != null:
 		var download_record = downloads.get_download_record(track.id)
 		if download_record != null and not download_record.path.is_empty():
-			return {"url": download_record.path, "headers": {}}
+			# 下载记录存的是 DX 虚拟路径（app://music_downloads/...），
+			# mpv 只认真实文件系统路径，这里必须换成 globalize 后的绝对路径。
+			var download_path := _resolve_native_playable_path(download_record.path)
+			if download_path.is_empty():
+				return {}
+			return {"url": download_path, "headers": {}}
 	if not track.plugin_id.is_empty():
 		var plugins = _get_base_controller().get_plugin_controller()
 		if plugins == null:
@@ -1003,6 +1334,24 @@ func _resolve_streaming_source(track: TrackData, sync_request_id: int) -> Dictio
 ## 判断路径是不是 Android SAF 之类的虚拟路径（mpv 只认真实文件系统路径）。
 func _is_virtual_local_path(path: String) -> bool:
 	return path.begins_with("saf-file://") or path.begins_with("saf-tree://") or path.begins_with("content://")
+
+## 把来源路径转成「mpv 能直接打开」的真实文件系统路径。
+## SAF 授权目录需要先物化成缓存文件；app:// / local:// 这类 DX 虚拟路径
+## 需要经文件层 globalize 成绝对路径，否则 mpv 会把它当成未知协议。
+func _resolve_native_playable_path(path: String) -> String:
+	if path.is_empty():
+		return ""
+	if _is_virtual_local_path(path):
+		return _materialize_local_source(path)
+	if path.begins_with("app://") or path.begins_with("local://"):
+		if DX == null or DX.files == null:
+			return ""
+		var native_path: String = str(DX.files.globalize(path)).strip_edges()
+		if native_path.is_empty():
+			last_error = "无法定位本地音频文件：%s" % path
+			push_warning(last_error)
+		return native_path
+	return path
 
 ## 把 SAF 曲目落成缓存文件并返回真实路径。
 ## 本地音乐保存在 Android 的 SAF 授权目录里（saf-tree://content://...），
@@ -1285,8 +1634,12 @@ func _on_backend_finished() -> void:
 	# 主循环取到（用户回到前台、队列被冲刷的瞬间）。此时新曲目通常已经在播，
 	# 再推进一次会直接吞掉刚切过去的这首。
 	var player: Variant = _get_active_player()
-	if player != null and _player_has_stream(player) and player.is_playing():
-		return
+	# mpv 列表接管时「播完一首立刻开始下一首」是常态，is_playing() 会一直是 true；
+	# 这条早退会让自然切歌永远走不到 on_audio_finished，播放历史也就漏记。
+	var playlist_takeover := player != null and _is_streaming_playlist_active(player)
+	if not playlist_takeover:
+		if player != null and _player_has_stream(player) and player.is_playing():
+			return
 	if Time.get_ticks_msec() - _last_auto_finish_msec < AUTO_FINISH_DEDUPE_MSEC:
 		return
 	_last_auto_finish_msec = Time.get_ticks_msec()
@@ -1377,6 +1730,12 @@ func _emit_playback_progress_changed(track = null) -> void:
 			get_current_duration()
 		)
 	)
+
+## 广播「播放列表结构变了」。清空队列时也要发，界面才能回到空态；
+## 上面三个事件在拿不到 track 时会直接 return，覆盖不了这种情况。
+## 播放列表控制器在整体替换 / 追加 / 删除 / 清空之后调用这里。
+func notify_playback_queue_changed() -> void:
+	DX.signals.fire(PlaybackQueueChangedEventScript.new(has_tracks()))
 
 ## ---------------------------------------------------------------
 ## 通知栏 / 锁屏封面

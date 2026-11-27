@@ -15,6 +15,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.os.Build;
@@ -49,6 +50,10 @@ public final class GDMusicBackgroundService extends Service {
     public static final String MEDIA_SEEK_PREFIX = "seek_to:";
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_ARTIST = "artist";
+    /** 把 mpv 列表每一项的标题/艺人推给服务，后台自动切歌后通知栏才能跟着换。 */
+    public static final String ACTION_PLAYLIST_ENTRIES = "com.gdmusic.android.action.PLAYLIST_ENTRIES";
+    public static final String EXTRA_PLAYLIST_TITLES = "playlist_titles";
+    public static final String EXTRA_PLAYLIST_ARTISTS = "playlist_artists";
     public static final String EXTRA_POSITION_SECONDS = "position_seconds";
     public static final String EXTRA_DURATION_SECONDS = "duration_seconds";
     public static final String EXTRA_PLAYING = "playing";
@@ -71,6 +76,10 @@ public final class GDMusicBackgroundService extends Service {
     private MediaSession mediaSession;
     private String title = "gd-music";
     private String artist = "正在播放";
+    /** mpv 播放列表顺序的标题/艺人，下标与 mpv 的 playlist-pos 一一对应。 */
+    private final java.util.ArrayList<String> playlistTitles = new java.util.ArrayList<>();
+    private final java.util.ArrayList<String> playlistArtists = new java.util.ArrayList<>();
+    private String playlistTitle = "";
     private long positionMillis;
     private long durationMillis;
     private boolean paused;
@@ -78,25 +87,118 @@ public final class GDMusicBackgroundService extends Service {
     /** 播放位置基准：以「位置 + 基准时刻」表达，供系统按 1x 速度自行外推。 */
     private long positionBaseMillis;
     private long positionBaseElapsedRealtime;
-    private final Handler progressHandler = new Handler(Looper.getMainLooper());
+    // 进度轮询每次都要连 mpv 的 unix socket（阻塞 I/O，最长 800ms 超时）。
+    // 挂在主线程会让通知栏每秒卡一下，连续按键还会叠成 ANR，所以单独起一个
+    // HandlerThread：主线程只负责发通知/收系统回调。
+    private HandlerThread progressThread;
+    private Handler progressHandler;
     private final Runnable progressTicker = new Runnable() {
         @Override
         public void run() {
-            if (paused || mediaSession == null) {
+            if (mediaSession == null) {
                 return;
             }
-            // 每秒回调一次 Godot：App 在后台时引擎主循环基本不推进，mpv 播完发出的
-            // finished 走 call_deferred，会一直卡在消息队列里 —— 表现为「锁屏/后台播完
-            // 不自动切下一首」。这里复用 media_control 通道把「该巡检了」送进 GDScript。
-            GDMusicBackgroundAudioPlugin.dispatchMediaControl("tick");
+            // mpv 才是播放状态的唯一真相：后台自动切歌、锁屏暂停都由它推进，
+            // 本地的 paused / positionMillis 只是上一次操作留下的缓存。
+            // 不要再 dispatchMediaControl("tick")：后台时那条信号会排在
+            // GLSurfaceView.queueEvent 里出不来，只会越积越多。
+            refreshFromMpvStatus();
             pushPlaybackState();
+            // 暂停时进度不会动，重建通知纯属浪费唤醒；播放/暂停图标由 ACTION 分支刷新。
+            if (!paused) {
+                updateNotification();
+            }
             progressHandler.postDelayed(this, PLAYBACK_STATE_REFRESH_MS);
         }
     };
 
+    /**
+     * 从 mpv 的 socket 读真实播放状态。
+     *
+     * 息屏后 Godot 主循环停摆，GDScript 不会再 updatePlayback，通知栏进度与
+     * 暂停状态只能靠这里刷新；这也让自动切歌后的进度条能跟着往下走。
+     */
+    private void refreshFromMpvStatus() {
+        final String status = GDMusicBackgroundAudioPlugin.queryMpvStatus();
+        if (status == null) {
+            return;
+        }
+        final double positionSeconds = extractJsonNumber(status, "position", -1.0);
+        final double durationSeconds = extractJsonNumber(status, "duration", -1.0);
+        final boolean mpvPaused = extractJsonBoolean(status, "paused", paused);
+        if (positionSeconds >= 0.0) {
+            positionMillis = Math.round(positionSeconds * 1000.0);
+        }
+        if (durationSeconds > 0.0) {
+            durationMillis = Math.round(durationSeconds * 1000.0);
+        }
+        // 息屏后 mpv 自己往下切歌，GDScript 不在场，标题只能靠这张表换。
+        final int mpvPlaylistPos = (int) extractJsonNumber(status, "playlist_pos", -1.0);
+        if (mpvPlaylistPos >= 0 && mpvPlaylistPos < playlistTitles.size()) {
+            final String nextTitle = playlistTitles.get(mpvPlaylistPos);
+            if (nextTitle != null && !nextTitle.isEmpty() && !nextTitle.equals(playlistTitle)) {
+                playlistTitle = nextTitle;
+                title = nextTitle;
+                if (mpvPlaylistPos < playlistArtists.size()) {
+                    final String nextArtist = playlistArtists.get(mpvPlaylistPos);
+                    if (nextArtist != null && !nextArtist.isEmpty()) {
+                        artist = nextArtist;
+                    }
+                }
+                // 通知栏的 contentView 下一行就会重建，但锁屏/车机/蓝牙读的是
+                // MediaSession 的 metadata：只改字段不 setMetadata 的话，
+                // 声音已经切到下一首，锁屏还停在上一首的标题上。
+                updateSessionMetadata();
+            }
+        }
+        paused = mpvPaused;
+        positionBaseMillis = positionMillis;
+        positionBaseElapsedRealtime = SystemClock.elapsedRealtime();
+    }
+
+    private static int extractJsonValueStart(String json, String key) {
+        final int keyIndex = json.indexOf("\"" + key + "\":");
+        if (keyIndex < 0) {
+            return -1;
+        }
+        final int colon = json.indexOf(':', keyIndex);
+        return colon < 0 ? -1 : colon + 1;
+    }
+
+    private static double extractJsonNumber(String json, String key, double fallback) {
+        final int start = extractJsonValueStart(json, key);
+        if (start < 0) {
+            return fallback;
+        }
+        int end = start;
+        while (end < json.length()) {
+            final char c = json.charAt(end);
+            if (!Character.isDigit(c) && c != '.' && c != '-') {
+                break;
+            }
+            end++;
+        }
+        try {
+            return Double.parseDouble(json.substring(start, end));
+        } catch (NumberFormatException error) {
+            return fallback;
+        }
+    }
+
+    private static boolean extractJsonBoolean(String json, String key, boolean fallback) {
+        final int start = extractJsonValueStart(json, key);
+        if (start < 0) {
+            return fallback;
+        }
+        return json.startsWith("true", start);
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        progressThread = new HandlerThread("gdmusic-progress");
+        progressThread.start();
+        progressHandler = new Handler(progressThread.getLooper());
         createNotificationChannel();
         initializeWakeLock();
         initializeAudioFocus();
@@ -111,6 +213,25 @@ public final class GDMusicBackgroundService extends Service {
         // 都会让系统抛出 ForegroundServiceDidNotStartInTimeException 杀掉进程，
         // 而且崩溃现场看起来和触发它的播放操作毫无关系。
         publishForeground("entry");
+        if (ACTION_PLAYLIST_ENTRIES.equals(action)) {
+            // 只换标题表：不能走下面那套 updateMediaSession()——那会重置位置基准、
+            // 重建 metadata 与通知；而这张表是 GDScript 预取时每 4 首推一次的，
+            // 后台高频 startForegroundService 还可能撞上 Android 12+ 的
+            // ForegroundServiceStartNotAllowedException。
+            if (intent != null) {
+                java.util.ArrayList<String> nextTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES);
+                java.util.ArrayList<String> nextArtists = intent.getStringArrayListExtra(EXTRA_PLAYLIST_ARTISTS);
+                playlistTitles.clear();
+                if (nextTitles != null) {
+                    playlistTitles.addAll(nextTitles);
+                }
+                playlistArtists.clear();
+                if (nextArtists != null) {
+                    playlistArtists.addAll(nextArtists);
+                }
+            }
+            return START_STICKY;
+        }
         if (intent != null) {
             String nextTitle = intent.getStringExtra(EXTRA_TITLE);
             String nextArtist = intent.getStringExtra(EXTRA_ARTIST);
@@ -128,6 +249,18 @@ public final class GDMusicBackgroundService extends Service {
             }
             if (intent.hasExtra(EXTRA_PLAYING)) {
                 paused = !intent.getBooleanExtra(EXTRA_PLAYING, !paused);
+            }
+            if (intent.hasExtra(EXTRA_PLAYLIST_TITLES)) {
+                java.util.ArrayList<String> nextTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES);
+                java.util.ArrayList<String> nextArtists = intent.getStringArrayListExtra(EXTRA_PLAYLIST_ARTISTS);
+                playlistTitles.clear();
+                if (nextTitles != null) {
+                    playlistTitles.addAll(nextTitles);
+                }
+                playlistArtists.clear();
+                if (nextArtists != null) {
+                    playlistArtists.addAll(nextArtists);
+                }
             }
             if (action != null && action.equals(ACTION_ARTWORK)) {
                 String encodedArtwork = intent.getStringExtra(EXTRA_ARTWORK);
@@ -200,7 +333,13 @@ public final class GDMusicBackgroundService extends Service {
 
     @Override
     public void onDestroy() {
-        progressHandler.removeCallbacks(progressTicker);
+        if (progressHandler != null) {
+            progressHandler.removeCallbacks(progressTicker);
+        }
+        if (progressThread != null) {
+            progressThread.quitSafely();
+            progressThread = null;
+        }
         releaseAudioFocus();
         releaseWakeLock();
         if (mediaSession != null) {
@@ -463,6 +602,33 @@ public final class GDMusicBackgroundService extends Service {
         return new Notification.Action.Builder(icon, label, pendingIntent).build();
     }
 
+    /**
+     * 只更新 MediaSession 的元数据（标题/艺人/时长/封面）。
+     *
+     * 与 updateMediaSession() 的区别：不重置位置基准、不重建通知、不重排 ticker，
+     * 所以可以在每秒的 ticker 里安全调用，专门给「mpv 自动切歌」这种没有
+     * onStartCommand 的路径用。
+     */
+    private void updateSessionMetadata() {
+        if (mediaSession == null) {
+            return;
+        }
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+                .putString(MediaMetadata.METADATA_KEY_ALBUM, "gd-music")
+                .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMillis);
+        if (artworkBitmap != null) {
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artworkBitmap);
+            metadata.putBitmap(MediaMetadata.METADATA_KEY_ART, artworkBitmap);
+        }
+        try {
+            mediaSession.setMetadata(metadata.build());
+        } catch (Throwable error) {
+            Log.w(TAG, "updateSessionMetadata failed", error);
+        }
+    }
+
     private void updateMediaSession() {
         if (mediaSession == null) {
             return;
@@ -525,12 +691,14 @@ public final class GDMusicBackgroundService extends Service {
                 .build());
     }
 
-    /** 播放中每秒刷新一次状态；暂停/停止后停掉，避免无意义唤醒。 */
+    /** 每秒刷新一次状态。
+     *
+     * 不能像以前那样「暂停就不排下一次」：暂停后用户可能从通知栏或耳机键
+     * 恢复播放，而恢复路径（ACTION_MEDIA_PLAY）只会设置一次本地 paused，
+     * ticker 一旦停死就再也不会自动跑起来。 */
     private void scheduleProgressTicker() {
         progressHandler.removeCallbacks(progressTicker);
-        if (!paused) {
-            progressHandler.postDelayed(progressTicker, PLAYBACK_STATE_REFRESH_MS);
-        }
+        progressHandler.postDelayed(progressTicker, PLAYBACK_STATE_REFRESH_MS);
     }
 
     private void updateNotification() {

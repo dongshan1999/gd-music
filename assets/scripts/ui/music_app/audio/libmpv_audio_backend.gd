@@ -36,6 +36,15 @@ func _init(host: Node = null) -> void:
 	_player.finished.connect(_on_player_finished)
 	_player.state_changed.connect(_on_player_state_changed)
 	_player.error_occurred.connect(_on_player_error)
+	# 旧版扩展没有这个信号，接不上就退化成「不广播游标」，不影响播放。
+	if _player.has_signal("playlist_position_changed"):
+		_player.playlist_position_changed.connect(_on_player_playlist_position_changed)
+
+	# IPC socket 必须在 initialize() 之前设置（mpv 的启动期选项）。
+	# Android 息屏后引擎主循环停摆，Java 前台服务就靠这条 socket 直接控制 mpv：
+	# 暂停/继续/上一首/下一首都不再依赖 Godot 的消息队列。
+	if _player.has_method("set_ipc_server_path"):
+		_player.set_ipc_server_path(_resolve_ipc_socket_path())
 
 	if _player.initialize() != OK:
 		_init_error = "gdmpv 初始化失败：%s" % _player.get_last_error()
@@ -60,6 +69,26 @@ const SYSTEM_CA_DIRS := [
 ]
 const CA_BUNDLE_PATH := "user://tls/ca-bundle.pem"
 
+
+## mpv 的 IPC socket 固定放在 cache 目录下：
+##   - unix domain socket 的路径长度有硬上限（sockaddr_un.sun_path 约 104~108 字节），
+##     cache 目录比 user 目录短，更不容易超限；
+##   - Java 前台服务（GDMusicBackgroundService）也从 cacheDir 拼同名文件，
+##     两边不额外传参就能对上。
+const MPV_IPC_SOCKET_NAME := "mpv-ipc.sock"
+
+## 返回 mpv IPC 的 socket 路径；路径过长或拿不到目录时返回空串（等于不启用）。
+func _resolve_ipc_socket_path() -> String:
+	var base := OS.get_cache_dir()
+	if base.is_empty():
+		base = OS.get_user_data_dir()
+	if base.is_empty():
+		return ""
+	var path := base.path_join(MPV_IPC_SOCKET_NAME)
+	if path.to_utf8_buffer().size() >= 100:
+		push_warning("[MusicAppAudio] mpv IPC socket 路径过长，已跳过：%s" % path)
+		return ""
+	return path
 
 func _apply_system_ca_bundle() -> void:
 	if OS.get_name() != "Android":
@@ -121,6 +150,51 @@ func get_last_loaded_url() -> String:
 	return _last_loaded_url
 
 
+# ── 播放列表下放（后台自动续播的关键） ────────────────────
+#
+# 为什么必须交给 mpv：Android 上 Activity 进后台后 GL 线程被 pauseGLThread()
+# 停掉，引擎主循环不再跑，mpv 的 finished 信号走 call_deferred 排在消息队列里
+# 永远不会执行，于是「息屏播完不切歌」。把列表塞进 mpv 后，一首播完 mpv 自己
+# 加载下一首，完全不需要引擎参与，也就没有「主循环停摆」这回事。
+
+func supports_playlist() -> bool:
+	return _available and _player != null and _player.has_method("append_to_playlist")
+
+
+func append_to_playlist(url: String) -> int:
+	if url.is_empty() or not supports_playlist():
+		return ERR_UNAVAILABLE
+	return int(_player.append_to_playlist(url))
+
+
+func clear_playlist() -> void:
+	if supports_playlist():
+		_player.clear_playlist()
+
+
+func set_playlist_mode(mode: int) -> void:
+	if supports_playlist():
+		_player.set_playlist_mode(mode)
+
+
+func get_playlist_position() -> int:
+	if not supports_playlist():
+		return -1
+	return int(_player.get_playlist_position())
+
+
+func get_playlist_count() -> int:
+	if not supports_playlist():
+		return 0
+	return int(_player.get_playlist_count())
+
+
+func is_playlist_active() -> bool:
+	if not supports_playlist():
+		return false
+	return bool(_player.is_playlist_active())
+
+
 # ── 信号转发 ──────────────────────────────────────────────
 
 func _on_player_finished() -> void:
@@ -133,6 +207,10 @@ func _on_player_state_changed(playing: bool) -> void:
 
 func _on_player_error(message: String) -> void:
 	error_occurred.emit(message)
+
+
+func _on_player_playlist_position_changed(position: int) -> void:
+	playlist_position_changed.emit(position)
 
 
 # ── AudioBackend 接口 ────────────────────────────────────

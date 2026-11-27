@@ -14,6 +14,9 @@ class FakeHTTP extends RefCounted:
 		"img_url": "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
 		"sub_url": "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"
 	}}}
+	# 匿名设备指纹接口同样固定应答：有磁盘缓存时它不会被请求、清掉缓存时又会请求，
+	# 若让它去消费按顺序排队的 responses，结果就会随缓存状态漂移。
+	const SPI_RESPONSE := {"code": 0, "data": {"b_3": "guest3", "b_4": "guest4"}}
 	var last_error := ""
 	var responses: Array = []
 	var calls: Array[Dictionary] = []
@@ -21,6 +24,8 @@ class FakeHTTP extends RefCounted:
 		calls.append({"url": url, "query": query, "headers": headers})
 		if url.contains("/x/web-interface/nav"):
 			return NAV_RESPONSE
+		if url.contains("/x/frontend/finger/spi"):
+			return SPI_RESPONSE
 		return responses.pop_front() if not responses.is_empty() else null
 
 class Plugins extends MusicAppPluginController:
@@ -53,6 +58,9 @@ func _ready() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	# 用例依赖干净的插件缓存：真实运行（或 bilibili_smoke）留下的 buvid / 搜索缓存
+	# 会让 _ensure_cookie 跳过请求、让 _search_base 直接命中，断言就随环境漂移。
+	_clear_plugin_cache()
 	_test_title_cleanup()
 	var host := Host.new()
 	add_child(host)
@@ -87,8 +95,8 @@ func _run() -> void:
 	var plugin = plugins._plugins.bilibili.plugin
 	var http := FakeHTTP.new()
 	plugin._http = http
+	# nav（wbi 密钥）与 finger/spi（匿名指纹）都由 FakeHTTP 固定应答，这里只排搜索响应。
 	http.responses = [
-		{"code": 0, "data": {"b_3": "guest3", "b_4": "guest4"}},
 		{"code": 0, "data": {"numResults": 1, "result": [{"bvid": "BVfixture", "aid": 42, "cid": 123, "title": "<em class=\"keyword\">测试</em>&amp;音乐", "author": "作者", "duration": "3:05", "pic": "//example.invalid/cover.jpg"}]}}
 	]
 	var result: Dictionary = await plugins.search("bilibili", "测试")
@@ -102,6 +110,13 @@ func _run() -> void:
 	_check(items[0].artwork.begins_with("https://") and items[0].cid == 123, "HTTPS artwork and part identifier")
 	_check(plugin._looks_like_collection_title("【周杰伦】50首精选合集/后台播放"), "Multi-song video is detected as a collection")
 	_check(not plugin._looks_like_collection_title("周杰伦 - 七里香"), "Ordinary song is kept as music")
+	# 「【1080P】」是分辨率标记，不能被误判成多 P 合集（否则单曲会从搜索结果里消失）。
+	_check(not plugin._is_collection_result({"tag": [], "description": ""},
+			{"title": "【1080P】周杰伦 - 七里香", "duration": 265}),
+			"Resolution marker is not treated as a collection")
+	_check(plugin._is_collection_result({"tag": [], "description": ""},
+			{"title": "【200P】周杰伦精选", "duration": 0}),
+			"Multi-P marker is treated as a collection")
 	var search_call: Dictionary = {}
 	for call in http.calls:
 		if str(call.get("url", "")).contains("/wbi/search/type"):
@@ -115,7 +130,12 @@ func _run() -> void:
 	var second := items[0].duplicate(true)
 	second.id = "other"
 	_check(browser.play_search_result([second], 0, "bilibili"), "Nonempty queue accepts selected result")
-	_check(host.state.playback_state.track_ids.size() == 2 and host.state.playback_state.track_ids[1] == track.id, "Existing queue preserved below selected result")
+	# 新语义：点搜索结果 = 把「整份结果」装进播放队列并从选中项起播，
+	# 不再是把单曲塞到旧队列顶上（旧行为会让上一份结果留在队列里）。
+	var other_track: TrackData = host.state.get_track_by_id("plugin:bilibili:other")
+	_check(other_track != null and host.state.playback_state.track_ids == [other_track.id],
+			"Whole search result replaces the queue")
+	_check(host.state.playback_state.queue_index == 0, "Queue starts from the selected result")
 	var restored := MusicAppStateData.new()
 	Serializer.deserialize(JSON.parse_string(JSON.stringify(Serializer.serialize(host.state))), restored)
 	restored.normalize()
@@ -175,6 +195,19 @@ func _test_title_cleanup() -> void:
 	_check(str(kept.get("title", "")) == "2026.10.26 跨年歌单", "Plugin keeps four-digit years in title")
 	var blank: Dictionary = plugin._format_media({"title": "01.", "cid": 3, "bvid": "BV1z"})
 	_check(str(blank.get("title", "")) == "01.", "Plugin keeps title when stripping leaves nothing")
+
+## 删掉插件写在 user://cache/bilibili 下的所有缓存文件。
+func _clear_plugin_cache() -> void:
+	var dir := DirAccess.open("user://cache/bilibili")
+	if dir == null:
+		return
+	dir.list_dir_begin()
+	var name := dir.get_next()
+	while not name.is_empty():
+		if not dir.current_is_dir():
+			dir.remove(name)
+		name = dir.get_next()
+	dir.list_dir_end()
 
 func _check(ok: bool, message: String) -> void:
 	if not ok:

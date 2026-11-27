@@ -8,6 +8,9 @@ const PlaybackFinishedEventScript := preload(MusicAppScriptPathsType.MUSIC_APP_P
 const PlaybackProgressChangedEventScript := preload(
 	MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_PROGRESS_CHANGED_EVENT
 )
+const PlaybackQueueChangedEventScript := preload(
+	MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_QUEUE_CHANGED_EVENT
+)
 const REMOTE_ARTWORK_TIMEOUT_SECONDS := 10.0
 const DEFAULT_COVER_BG := Color(0.203922, 0.215686, 0.247059, 1)
 const DEFAULT_COVER_FG := Color(0.968627, 0.968627, 0.972549, 1)
@@ -52,6 +55,7 @@ func bind() -> void:
 	DX.signals.subscribe(PlaybackStartedEventScript, _on_playback_started)
 	DX.signals.subscribe(PlaybackFinishedEventScript, _on_playback_finished)
 	DX.signals.subscribe(PlaybackProgressChangedEventScript, _on_playback_progress_changed)
+	DX.signals.subscribe(PlaybackQueueChangedEventScript, _on_playback_queue_changed)
 
 func _update_open_hit_area() -> void:
 	# Stop before the play control, even after container layout or window resize.
@@ -72,7 +76,8 @@ func refresh() -> void:
 
 	var track: TrackData = _mini_player_controller.get_current_track()
 	_refresh_cover(track)
-	mini_track_label.text = track.title
+	var display_title := track.get_display_title()
+	mini_track_label.text = display_title if not display_title.is_empty() else tr("music_app.player.empty_title")
 	mini_artist_label.text = _mini_player_controller.get_track_display_artist(track)
 	mini_play_ring.progress = _mini_player_controller.get_playback_progress_ratio()
 	MusicAppIconsType.apply_icon_button(
@@ -91,8 +96,8 @@ func _toggle_playback() -> void:
 	refresh()
 
 func _show_playback_queue() -> void:
-	if not _mini_player_controller.has_tracks():
-		return
+	# 队列被清空后也要能打开弹窗，用弹窗里的空态告诉用户「确实清掉了」，
+	# 而不是让列表按钮变成点了没反应。
 	_mini_player_controller.show_playback_queue()
 
 func _open_player_from_current() -> void:
@@ -102,6 +107,7 @@ func _exit_tree() -> void:
 	DX.signals.unsubscribe(PlaybackStartedEventScript, _on_playback_started)
 	DX.signals.unsubscribe(PlaybackFinishedEventScript, _on_playback_finished)
 	DX.signals.unsubscribe(PlaybackProgressChangedEventScript, _on_playback_progress_changed)
+	DX.signals.unsubscribe(PlaybackQueueChangedEventScript, _on_playback_queue_changed)
 
 func _on_playback_started(_event: MusicAppPlaybackStartedEvent) -> void:
 	refresh()
@@ -110,6 +116,9 @@ func _on_playback_finished(_event: MusicAppPlaybackFinishedEvent) -> void:
 	refresh()
 
 func _on_playback_progress_changed(_event: MusicAppPlaybackProgressChangedEvent) -> void:
+	refresh()
+
+func _on_playback_queue_changed(_event: MusicAppPlaybackQueueChangedEvent) -> void:
 	refresh()
 
 ## 刷新当前曲目的封面展示，必要时触发异步加载。
