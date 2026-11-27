@@ -24,15 +24,46 @@ func get_folder_display_name(path: String) -> String:
 	return folder_name
 
 ## 返回全部本地曲目的 ID 列表。
+##
+## 本地音乐页要同时承载两类曲目：
+## 1. 扫描文件夹导入的本地文件（file_path 非空 / source == "LOCAL"）；
+## 2. 从插件搜索里下载到本地的曲目——下载记录存在即视为本地曲目，
+##    这样用户下载完不用再跑一遍扫描就能在这里看到并离线播放。
 func get_local_track_ids() -> Array[String]:
 	var result: Array[String] = []
+	var downloaded_ids := get_downloaded_track_ids()
 	var tracks: Array[TrackData] = get_tracks_ref()
 	for track in tracks:
 		if track == null:
 			continue
 		if not track.file_path.is_empty() or track.source == "LOCAL":
 			result.append(track.id)
+			continue
+		if downloaded_ids.has(track.id):
+			result.append(track.id)
 	return result
+
+## 已下载曲目 ID 集合（id -> true）。一次性取记录，避免逐曲目做文件存在性检查。
+func get_downloaded_track_ids() -> Dictionary:
+	var downloads = get_download_controller()
+	var result := {}
+	if downloads == null:
+		return result
+	for record in downloads.get_records():
+		if record != null and not record.track_id.is_empty():
+			result[record.track_id] = true
+	return result
+
+## 该曲目是否已下载到本地（供列表徽标与判定使用）。
+func has_download(track_id: String) -> bool:
+	var downloads = get_download_controller()
+	if downloads == null:
+		return false
+	return downloads.has_download(track_id)
+
+## 打开下载管理页（本地音乐页顶部菜单入口）。
+func open_download_management() -> void:
+	show_popup(MusicAppPopupIds.DOWNLOAD_MANAGEMENT)
 
 ## 根据曲目 ID 返回对应曲目对象。
 func get_track(track_id: String):
@@ -42,7 +73,7 @@ func get_track(track_id: String):
 func play_local_track_list(track_ids: Array[String], slot_index: int) -> bool:
 	if not _play_track_list(track_ids, slot_index, true):
 		return false
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYER)
+	show_popup(MusicAppPopupIds.PLAYER)
 	return true
 
 ## 通过 DX 文件系统选择目录并导入本地音乐。
@@ -73,7 +104,7 @@ func open_native_import(finished_callback: Callable = Callable()) -> void:
 
 ## 打开内置本地扫描页。
 func open_scan_page(finished_callback: Callable = Callable()) -> void:
-	var popup = show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_LOCAL_SCAN)
+	var popup = show_popup(MusicAppPopupIds.LOCAL_SCAN)
 	if popup == null:
 		_debug_import("failed to open built-in scan page")
 		_notify_native_import_finished(finished_callback)
@@ -84,7 +115,7 @@ func open_scan_page(finished_callback: Callable = Callable()) -> void:
 
 ## 打开插件音乐浏览页。
 func open_plugin_browser() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLUGIN_BROWSER)
+	show_popup(MusicAppPopupIds.PLUGIN_BROWSER)
 
 ## 删除一个本地扫描文件夹，并移除该文件夹下已导入的本地曲目。
 func remove_local_folder(path: String) -> void:

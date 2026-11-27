@@ -403,7 +403,7 @@ anchor_right = 1.0
 offset_left = -126.0
 offset_top = 52.0
 offset_right = -14.0
-offset_bottom = 144.0
+offset_bottom = 216.0
 grow_horizontal = 0
 theme_override_styles/panel = SubResource("StyleBoxFlat_playlist_menu_panel")
 

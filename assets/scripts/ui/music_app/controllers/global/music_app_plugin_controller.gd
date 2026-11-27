@@ -25,9 +25,12 @@ func get_settings() -> MusicPluginSettingsData:
 	var save_manager = get_save_manager()
 	if save_manager == null or save_manager.data == null:
 		return MusicPluginSettingsData.new()
-	if save_manager.data.music_plugins == null:
-		save_manager.data.music_plugins = MusicPluginSettingsData.new()
-	return save_manager.data.music_plugins
+	var app_data := save_manager.data as MusicAppSaveData
+	if app_data == null:
+		return MusicPluginSettingsData.new()
+	if app_data.music_plugins == null:
+		app_data.music_plugins = MusicPluginSettingsData.new()
+	return app_data.music_plugins
 
 func refresh_plugins() -> bool:
 	_ensure_plugin_root()
@@ -91,12 +94,12 @@ func list_plugins() -> Array[Dictionary]:
 func uninstall_plugin(plugin_id: String) -> bool:
 	var normalized_plugin_id = plugin_id.strip_edges()
 	if normalized_plugin_id.is_empty():
-		return _fail("Plugin id is required.")
+		return _fail("需要插件 ID。")
 
 	refresh_plugins()
 	var plugin_entry = _get_plugin_entry(normalized_plugin_id)
 	if plugin_entry.is_empty():
-		return _fail("Plugin not found: %s" % normalized_plugin_id)
+		return _fail("未找到插件：%s" % normalized_plugin_id)
 	if str(plugin_entry.get("install_mode", "")) == "builtin":
 		return _fail("内置插件不能卸载，可通过开关停用。")
 
@@ -119,7 +122,7 @@ func uninstall_plugin(plugin_id: String) -> bool:
 	var remove_error = _remove_directory_recursive_absolute(plugin_dir)
 	if remove_error != OK:
 		return _fail(
-			"Failed to remove plugin directory.",
+			"删除插件目录失败。",
 			{"plugin_id": normalized_plugin_id, "code": remove_error}
 		)
 
@@ -129,13 +132,13 @@ func uninstall_plugin(plugin_id: String) -> bool:
 	return true
 
 func install_plugin_from_url(_plugin_url: String) -> bool:
-	return _fail("Installing GDScript plugins from URL is not supported.")
+	return _fail("不支持从 URL 安装 GDScript 插件。")
 
 ## 按指定路径导入插件脚本。支持单个脚本文件，或递归扫描目录中的插件脚本。
 func install_plugin_from_file(plugin_path: String) -> Dictionary:
 	var normalized_plugin_path = plugin_path.strip_edges()
 	if normalized_plugin_path.is_empty():
-		_fail("Plugin path is required.")
+		_fail("需要插件路径。")
 		return {}
 
 	_ensure_plugin_root()
@@ -144,7 +147,7 @@ func install_plugin_from_file(plugin_path: String) -> Dictionary:
 	var source_script_paths = _collect_plugin_script_paths(resolved_path)
 	if source_script_paths.is_empty():
 		_fail(
-			"Selected path does not contain a valid music plugin script.",
+			"所选路径不包含有效的音乐插件脚本。",
 			{
 				"path": resolved_path,
 				"expected": "A .gd plugin that defines get_platform() and get_supported_search_types(), or extends a supported GDMusic plugin base script."
@@ -158,7 +161,7 @@ func install_plugin_from_file(plugin_path: String) -> Dictionary:
 		var staged_script_path := _stage_plugin_script_for_validation(source_script_path)
 		if staged_script_path.is_empty():
 			install_failures.append(
-				"%s -> %s" % [source_script_path, last_error if not last_error.is_empty() else "Failed to stage plugin script."]
+				"%s -> %s" % [source_script_path, last_error if not last_error.is_empty() else "暂存插件脚本失败。"]
 			)
 			continue
 
@@ -180,7 +183,7 @@ func install_plugin_from_file(plugin_path: String) -> Dictionary:
 		var remove_error = _remove_directory_recursive_absolute(target_dir)
 		if remove_error != OK and DirAccess.dir_exists_absolute(target_dir):
 			push_warning(
-				"Failed to overwrite existing plugin directory. %s" %
+				"覆盖已有插件目录失败：%s" %
 				str({"plugin_id": plugin_id, "code": remove_error})
 			)
 			install_failures.append(
@@ -192,7 +195,7 @@ func install_plugin_from_file(plugin_path: String) -> Dictionary:
 		var copy_error = _copy_plugin_script_absolute(source_script_path, target_dir)
 		if copy_error != OK:
 			push_warning(
-				"Failed to copy plugin script. %s" %
+				"复制插件脚本失败：%s" %
 				str({"plugin_id": plugin_id, "code": copy_error, "path": source_script_path})
 			)
 			install_failures.append(
@@ -207,7 +210,7 @@ func install_plugin_from_file(plugin_path: String) -> Dictionary:
 	if installed_plugin_ids.is_empty():
 		return _finalize_installed_plugins(
 			installed_plugin_ids,
-			"Failed to install plugin from selected path.",
+			"从所选路径安装插件失败。",
 			{
 				"path": resolved_path,
 				"details": _summarize_install_failures(install_failures)
@@ -219,17 +222,17 @@ func install_plugin_from_file(plugin_path: String) -> Dictionary:
 func install_plugin_from_android_tree(tree_uri: String) -> Dictionary:
 	var normalized_tree_uri := tree_uri.strip_edges()
 	if normalized_tree_uri.is_empty():
-		_fail("Android tree URI is required.")
+		_fail("需要 Android 目录 URI。")
 		return {}
 	if not DXAndroidSafTreeScript.is_supported():
-		_fail("Android SAF import is only available on Android runtime.")
+		_fail("Android SAF 导入仅在 Android 运行时可用。")
 		return {}
 
 	DXAndroidSafTreeScript.persist_uri_permission(normalized_tree_uri, true)
 	var source_entries: Array[Dictionary] = DXAndroidSafTreeScript.collect_gd_files_from_tree(normalized_tree_uri)
 	if source_entries.is_empty():
 		_fail(
-			"Selected Android directory does not contain a valid music plugin script.",
+			"所选 Android 目录不包含有效的音乐插件脚本。",
 			{
 				"path": normalized_tree_uri,
 				"expected": "A .gd plugin inside the selected SAF directory tree that defines get_platform() and get_supported_search_types()."
@@ -277,7 +280,7 @@ func install_plugin_from_android_tree(tree_uri: String) -> Dictionary:
 	if installed_plugin_ids.is_empty():
 		return _finalize_installed_plugins(
 			installed_plugin_ids,
-			"Failed to install plugin from selected Android directory.",
+			"从所选 Android 目录安装插件失败。",
 			{
 				"path": normalized_tree_uri,
 				"details": _summarize_install_failures(install_failures)
@@ -289,7 +292,7 @@ func install_plugin_from_android_tree(tree_uri: String) -> Dictionary:
 
 func _summarize_install_failures(failures: PackedStringArray) -> String:
 	if failures.is_empty():
-		return "No plugin could be installed, but no detailed failure reason was recorded."
+		return "没有插件被安装，但未记录详细失败原因。"
 
 	var visible_failures: Array[String] = []
 	var max_visible := mini(failures.size(), 3)
@@ -323,7 +326,7 @@ func search(plugin_id: String, query: String, page: int = 1, media_type: String 
 
 	var plugin = plugin_result.get("plugin")
 	if plugin == null or not plugin.has_method("search"):
-		_fail("Selected plugin does not support search.")
+		_fail("所选插件不支持搜索。")
 		return {}
 
 	var result = await plugin.search(query, maxi(1, page), media_type)
@@ -375,7 +378,7 @@ func get_toplists(plugin_id: String) -> Array:
 
 	var plugin = plugin_result.get("plugin")
 	if plugin == null or not plugin.has_method("get_toplists"):
-		_fail("Selected plugin does not support toplists.")
+		_fail("所选插件不支持排行榜。")
 		return []
 
 	var result = await plugin.get_toplists()
@@ -388,22 +391,22 @@ func _ensure_plugin_root() -> void:
 
 func _load_plugin_from_script(entry_script_path: String) -> Dictionary:
 	if not FileAccess.file_exists(entry_script_path):
-		_fail("Plugin script is missing.", {"path": entry_script_path})
+		_fail("插件脚本缺失。", {"path": entry_script_path})
 		return {}
 
 	var script_resource = load(ProjectSettings.localize_path(entry_script_path))
 	if script_resource == null:
-		_fail("Failed to load plugin script.", {"path": entry_script_path})
+		_fail("加载插件脚本失败。", {"path": entry_script_path})
 		return {}
 	if not (script_resource is GDScript):
-		_fail("Plugin entry is not a GDScript resource.", {"path": entry_script_path})
+		_fail("插件入口不是 GDScript 资源。", {"path": entry_script_path})
 		return {}
 	return _build_loaded_plugin_result(script_resource as GDScript, entry_script_path, entry_script_path.get_base_dir())
 
 func _load_plugin_from_source(source_code: String, source_label: String, plugin_dir: String) -> Dictionary:
 	var normalized_source_label := source_label.strip_edges()
 	if source_code.is_empty():
-		_fail("Plugin source text is empty.", {"path": normalized_source_label})
+		_fail("插件源码为空。", {"path": normalized_source_label})
 		return {}
 
 	var script_resource := GDScript.new()
@@ -411,18 +414,18 @@ func _load_plugin_from_source(source_code: String, source_label: String, plugin_
 	script_resource.source_code = source_code
 	var reload_error := script_resource.reload()
 	if reload_error != OK:
-		_fail("Failed to compile plugin script source.", {"path": normalized_source_label, "code": reload_error})
+		_fail("编译插件源码失败。", {"path": normalized_source_label, "code": reload_error})
 		return {}
 	return _build_loaded_plugin_result(script_resource, normalized_source_label, plugin_dir)
 
 func _build_loaded_plugin_result(script_resource: GDScript, script_path: String, plugin_dir: String) -> Dictionary:
 	if script_resource == null:
-		_fail("Plugin script resource is null.", {"path": script_path})
+		_fail("插件脚本资源为空。", {"path": script_path})
 		return {}
 
 	var plugin_instance = script_resource.new()
 	if plugin_instance == null:
-		_fail("Failed to instantiate plugin script.", {"path": script_path})
+		_fail("实例化插件脚本失败。", {"path": script_path})
 		return {}
 
 	var validate_result = _validate_plugin_instance(plugin_instance, plugin_dir)
@@ -438,13 +441,13 @@ func _build_loaded_plugin_result(script_resource: GDScript, script_path: String,
 
 func _validate_plugin_instance(plugin_instance, plugin_dir: String) -> bool:
 	if not plugin_instance.has_method("get_platform"):
-		return _fail("Plugin missing get_platform().", {"dir": plugin_dir})
+		return _fail("插件缺少 get_platform()。", {"dir": plugin_dir})
 	if not plugin_instance.has_method("get_supported_search_types"):
-		return _fail("Plugin missing get_supported_search_types().", {"dir": plugin_dir})
+		return _fail("插件缺少 get_supported_search_types()。", {"dir": plugin_dir})
 
 	var platform_name = str(plugin_instance.get_platform()).strip_edges()
 	if platform_name.is_empty():
-		return _fail("Plugin platform name is empty.", {"dir": plugin_dir})
+		return _fail("插件平台名称为空。", {"dir": plugin_dir})
 
 	last_error = ""
 	return true
@@ -594,7 +597,7 @@ func _get_plugin_entry(plugin_id: String) -> Dictionary:
 func _require_plugin_entry(plugin_id: String) -> Dictionary:
 	var plugin_entry = _get_plugin_entry(plugin_id)
 	if plugin_entry.is_empty():
-		_fail("Plugin not found: %s" % plugin_id)
+		_fail("未找到插件：%s" % plugin_id)
 		return {}
 	if not is_plugin_enabled(str(plugin_entry.plugin_data.id)):
 		_fail("插件已停用，请在设置中启用。")
@@ -792,7 +795,7 @@ func _stage_plugin_script_for_validation(source_script_path: String) -> String:
 	var clear_error := _remove_directory_recursive_absolute(temp_root)
 	if clear_error != OK and DirAccess.dir_exists_absolute(temp_root):
 		_fail(
-			"Failed to clear temporary plugin import directory.",
+			"清理临时插件导入目录失败。",
 			{"path": temp_root, "code": clear_error}
 		)
 		return ""
@@ -801,7 +804,7 @@ func _stage_plugin_script_for_validation(source_script_path: String) -> String:
 	var copy_error := _copy_plugin_script_absolute(source_script_path, stage_dir)
 	if copy_error != OK:
 		_fail(
-			"Failed to stage plugin script for validation.",
+			"暂存插件脚本以进行校验失败。",
 			{"path": source_script_path, "code": copy_error}
 		)
 		return ""

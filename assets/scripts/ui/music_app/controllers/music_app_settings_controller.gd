@@ -2,10 +2,10 @@ class_name MusicAppSettingsController
 extends "res://assets/scripts/ui/music_app/controllers/music_app_controller_base.gd"
 
 func open_plugin_management() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLUGIN_MANAGEMENT)
+	show_popup(MusicAppPopupIds.PLUGIN_MANAGEMENT)
 
 func open_download_management() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_DOWNLOAD_MANAGEMENT)
+	show_popup(MusicAppPopupIds.DOWNLOAD_MANAGEMENT)
 
 func show_basic_settings_placeholder() -> void:
 	show_toast("基础设置暂未接入。")
@@ -32,4 +32,4 @@ func show_about_placeholder() -> void:
 	show_toast("关于页面暂未接入。")
 
 func close_to_home() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_HOME)
+	show_popup(MusicAppPopupIds.HOME)

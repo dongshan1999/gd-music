@@ -561,12 +561,13 @@ Group 显示模式：
 - `GroupDisplayMode.COLLAPSE`：字段折叠在分组里。
 - `GroupDisplayMode.PAGE`：分组作为分页入口，点击进入后显示字段。
 
-新增 Options 后，需要在 `dx/dx.gd` 的 `DebugOptionsScripts` 中登记：
+新增 Options 后，需要在 `dx/runtime/scripts/debug/debug_options_data.gd` 的 `get_options_scripts()` 返回值中登记：
 
 ```gdscript
-const DebugOptionsScripts: Array[Script] = [
-	preload("res://path/to/example_target_debug_options.gd"),
-]
+func get_options_scripts() -> Array[Script]:
+	return [
+		preload("res://path/to/example_target_debug_options.gd"),
+	]
 ```
 
 约束：
@@ -1003,15 +1004,18 @@ DX.localization.set_locale(DX_LocalizationManager.Locale.ZH_CN)
 
 常用方法：
 
+- `register(popup_id, scene)`
 - `has_popup(popup_id)`
 - `get_scene(popup_id)`
+- `get_registered_ids()`
 
-枚举：
+内置 id：
 
-- `PopupId.EXAMPLE_POPUP`
-- `PopupId.EXAMPLE_FULLSCREEN_POPUP`
+- `DX_PopupRegistry.COMMON_DIALOG`
+- `DX_PopupRegistry.COMMON_TOAST`
+- `DX_PopupRegistry.DX_DEBUG`
 
-实际枚举以 `dx/runtime/scripts/managers/popup/popup_registry.gd` 中的 `PopupId` 为准。
+弹窗 id 用 `StringName` 而不是 int 枚举：框架只内置上面三个，应用在自己的常量文件里定义 id，并在进入场景树时调 `register()` 注册，避免不同模块的 id 都从 0 开始互相撞值。
 
 ### DX_PopupView
 
@@ -1045,7 +1049,7 @@ DX.localization.set_locale(DX_LocalizationManager.Locale.ZH_CN)
 常用方式：
 
 ```gdscript
-DX.popup.show(DX_PopupRegistry.PopupId.EXAMPLE_POPUP)
+DX.popup.show(DX_PopupRegistry.COMMON_DIALOG)
 DX.popup.hide()
 ```
 
@@ -1073,7 +1077,7 @@ DX.popup.hide()
   - `asset/scenes/ui/popups/example_popup/example_popup.tscn`
   - `asset/scripts/ui/popups/example_popup/example_popup_view.gd`
   - `asset/scripts/ui/popups/example_popup/example_popup_controller.gd`
-- 弹窗必须在 `DX_PopupRegistry.PopupId` 和 `POPUP_SCENES` 中注册，再通过 `DX.popup.show(popup_id)` 打开。
+- 弹窗必须在进入场景树时通过 `DX_PopupRegistry.register(popup_id, scene)` 注册（框架弹窗内置在 `popup_registry.gd` 的 `_scenes` 里），再通过 `DX.popup.show(popup_id)` 打开。
 - 业务入口只负责传入数据或回调，不直接操作弹窗内部 UI 节点。
 
 ---

@@ -21,7 +21,7 @@ var _failures: Array[String] = []
 func _ready() -> void:
 	# 绝不污染用户存档：把 autoload 存档重定向到缓存目录。
 	DX.save.save_path = OS.get_cache_dir().path_join("gdmusic-auto-advance-test/autoload.json")
-	DX.save.data = DX_SaveData.new()
+	DX.save.reset_data()
 	_run.call_deferred()
 
 

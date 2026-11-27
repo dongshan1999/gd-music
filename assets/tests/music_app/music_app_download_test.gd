@@ -10,7 +10,7 @@ var _failures := PackedStringArray()
 func _ready() -> void:
 	# 重定向自动保存路径，测试永不写用户资料库。
 	DX.save.save_path = OS.get_cache_dir().path_join("gdmusic-download-test/autoload.json")
-	DX.save.data = DX_SaveData.new()
+	DX.save.reset_data()
 	call_deferred("_run")
 
 func _run() -> void:

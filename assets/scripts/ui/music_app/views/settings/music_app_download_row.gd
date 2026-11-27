@@ -1,12 +1,24 @@
 class_name MusicAppDownloadRow
 extends PanelContainer
 
-## 下载列表行：标题 + 格式/大小/创作者/下载时间 + 删除。
+## 下载列表行：封面块 + 标题 + 元信息（格式 / 大小 / 相对时间）+ 播放 / 删除。
 
+signal play_pressed(track_id: String)
 signal delete_pressed(track_id: String)
 
+## 封面色板：按曲目 ID 稳定取色，让列表更像「专辑封面墙」而不是纯文字列表。
+const COVER_COLORS: Array[Color] = [
+	Color(0.172549, 0.196078, 0.278431),
+	Color(0.239216, 0.180392, 0.250980),
+	Color(0.149020, 0.223529, 0.192157),
+	Color(0.235294, 0.184314, 0.145098),
+	Color(0.176471, 0.184314, 0.223529),
+]
+
+@onready var cover_panel: Panel = %CoverPanel
 @onready var title_label: Label = %TitleLabel
 @onready var meta_label: Label = %MetaLabel
+@onready var play_button: Button = %PlayButton
 @onready var delete_button: Button = %DeleteButton
 
 var _track_id := ""
@@ -15,13 +27,23 @@ var _track_id := ""
 static var _order_prefix_regex: RegEx = RegEx.create_from_string("^\\s*\\d{1,3}\\s*[.、．]\\s*")
 
 func _ready() -> void:
+	play_button.pressed.connect(_on_play_pressed)
 	delete_button.pressed.connect(_on_delete_pressed)
-	MusicAppIcons.apply_icon_button(delete_button, MusicAppIcons.TRASH)
 
 func configure(record: MusicDownloadRecordData) -> void:
 	_track_id = record.track_id if record != null else ""
 	title_label.text = _format_title(record)
 	meta_label.text = _format_meta(record)
+	_apply_cover_color()
+
+func _apply_cover_color() -> void:
+	if cover_panel == null:
+		return
+	var palette_index := absi(_track_id.hash()) % COVER_COLORS.size()
+	var base_style := cover_panel.get_theme_stylebox("panel") as StyleBoxFlat
+	var style: StyleBoxFlat = base_style.duplicate() if base_style != null else StyleBoxFlat.new()
+	style.bg_color = COVER_COLORS[palette_index]
+	cover_panel.add_theme_stylebox_override("panel", style)
 
 func _format_title(record: MusicDownloadRecordData) -> String:
 	if record == null:
@@ -48,20 +70,38 @@ func _format_meta(record: MusicDownloadRecordData) -> String:
 	var format := record.format.strip_edges().to_upper()
 	parts.append(format if not format.is_empty() else "音频")
 	parts.append(record.get_size_text())
-	var creator := record.artist.strip_edges()
-	if not creator.is_empty():
-		parts.append("%s %s" % [_get_creator_label(record), creator])
-	var created_at := _format_time(record.created_at)
-	parts.append("下载于 %s" % created_at if not created_at.is_empty() else "下载时间未知")
+	var relative_day := _format_relative_day(record.created_at)
+	if not relative_day.is_empty():
+		parts.append(relative_day)
 	return " · ".join(parts)
 
-## B 站搜索把视频 UP 主放在 artist 位，展示时标为「UP主」而不是「艺人」。
-func _get_creator_label(record: MusicDownloadRecordData) -> String:
-	return "UP主" if record.plugin_id.strip_edges() == "bilibili" else "艺人"
+## 把下载时间压成「今天 / 昨天 / N 天前 / yyyy-MM-dd」，避免长日期挤爆副标题。
+func _format_relative_day(created_at: String) -> String:
+	var text := created_at.strip_edges().replace("T", " ")
+	if text.length() < 10:
+		return ""
+	var date_text := text.substr(0, 10)
+	var today_text := Time.get_date_string_from_system()
+	if date_text == today_text:
+		return "今天"
+	var now_unix := int(Time.get_unix_time_from_system())
+	if date_text == Time.get_date_string_from_unix_time(now_unix - 86400):
+		return "昨天"
+	var today_unix := _day_start_unix(today_text)
+	var date_unix := _day_start_unix(date_text)
+	if today_unix <= 0 or date_unix <= 0:
+		return date_text
+	var days := int(round(float(today_unix - date_unix) / 86400.0))
+	if days > 1 and days <= 30:
+		return "%d 天前" % days
+	return date_text
 
-func _format_time(value: String) -> String:
-	var text := value.strip_edges().replace("T", " ")
-	return text.substr(0, 16) if text.length() >= 16 else text
+func _day_start_unix(date_text: String) -> int:
+	return int(Time.get_unix_time_from_datetime_string("%sT00:00:00" % date_text))
+
+func _on_play_pressed() -> void:
+	if not _track_id.is_empty():
+		play_pressed.emit(_track_id)
 
 func _on_delete_pressed() -> void:
 	delete_pressed.emit(_track_id)

@@ -40,11 +40,8 @@ func seek_to_progress_ratio(progress_ratio: float, persist_state: bool = true) -
 func get_track_display_title(track: TrackData) -> String:
 	if track == null:
 		return ""
-	if not track.title.is_empty():
-		return track.title
-	if not track.file_path.is_empty():
-		return track.file_path.get_file().get_basename()
-	return tr("music_app.player.empty_title")
+	var display_title := track.get_display_title()
+	return display_title if not display_title.is_empty() else tr("music_app.player.empty_title")
 
 func get_track_display_artist(track: TrackData) -> String:
 	if not track.artist.is_empty():
@@ -107,7 +104,7 @@ func toggle_like_current_track() -> bool:
 		return false
 
 	var next_state := toggle_track_liked(track)
-	var home_popup = get_popup_router_controller().get_popup(DX_PopupRegistry.PopupId.MUSIC_APP_HOME)
+	var home_popup = get_popup_router_controller().get_popup(MusicAppPopupIds.HOME)
 	if home_popup != null and home_popup.has_method("refresh"):
 		home_popup.refresh()
 	show_toast(
@@ -119,7 +116,7 @@ func toggle_like_current_track() -> bool:
 
 ## 展示当前播放队列弹窗。
 func show_playback_queue() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYBACK_QUEUE)
+	show_popup(MusicAppPopupIds.PLAYBACK_QUEUE)
 
 ## 返回曲目的封面来源（插件给的地址，或本地音频里内嵌的封面缓存路径）。
 func get_track_artwork_source(track: TrackData) -> String:

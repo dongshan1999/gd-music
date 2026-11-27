@@ -58,8 +58,8 @@ func toggle_playback() -> void:
 
 ## 打开完整播放器页面。
 func open_player_page() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYER)
+	show_popup(MusicAppPopupIds.PLAYER)
 
 ## 展示当前播放队列对话框。
 func show_playback_queue() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYBACK_QUEUE)
+	show_popup(MusicAppPopupIds.PLAYBACK_QUEUE)

@@ -7,6 +7,7 @@ const UNSELECTED_ICON := preload("res://assets/textures/check-circle-outline.svg
 const MODE_NORMAL := 0
 const MODE_SORT := 1
 const MODE_DELETE := 2
+const MODE_SELECT := 3
 
 signal play_requested(index: int)
 signal selection_toggled(index: int)
@@ -65,9 +66,11 @@ func set_management_mode(mode: int, selected: bool) -> void:
 	var is_normal := mode == MODE_NORMAL
 	var is_sort := mode == MODE_SORT
 	var is_delete := mode == MODE_DELETE
+	var is_select := mode == MODE_SELECT
+	var shows_selection := is_delete or is_select
 	_play_button.visible = is_normal
 	_drag_handle_button.visible = is_sort
-	_select_button.visible = is_delete
+	_select_button.visible = shows_selection
 	_delete_button.visible = is_delete
 	_index_label.visible = not is_delete
 	_select_button.icon = SELECTED_ICON if selected else UNSELECTED_ICON
@@ -137,11 +140,8 @@ func _finish_drag() -> void:
 	sort_drag_ended.emit(_slot_index)
 
 func _format_title(track: TrackData) -> String:
-	if not track.title.is_empty():
-		return track.title
-	if not track.file_path.is_empty():
-		return track.file_path.get_file().get_basename()
-	return "未知歌曲"
+	var display_title := track.get_display_title()
+	return display_title if not display_title.is_empty() else "未知歌曲"
 
 func _format_subtitle(track: TrackData) -> String:
 	var parts: Array[String] = []

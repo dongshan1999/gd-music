@@ -1,7 +1,7 @@
 class_name MusicAppDownloadManagementView
 extends "res://assets/scripts/ui/music_app/music_app_page.gd"
 
-## 下载管理页：展示下载目录、总占用与已下载列表。
+## 下载管理页：统计卡（数量 / 占用）+ 下载列表 + 空态引导。
 
 const MusicAppScriptPathsType := preload("res://assets/scripts/constants/music_app_script_paths.gd")
 const ManagementControllerScript := preload(MusicAppScriptPathsType.MUSIC_APP_DOWNLOAD_MANAGEMENT_CONTROLLER)
@@ -10,14 +10,19 @@ const DownloadRowScene := preload(MusicAppScriptPathsType.DOWNLOAD_ROW)
 var _controller: MusicAppShowcaseController
 var _management_controller
 var _is_bound := false
+var _rows: Dictionary = {}
+## 列表当前可见的曲目顺序：点单曲播放时把它整份交给播放队列。
+var _visible_track_ids: Array[String] = []
 
 @onready var back_button: Button = %DownloadManagementBackButton
-@onready var path_label: Label = %DownloadPathLabel
-@onready var summary_label: Label = %DownloadSummaryLabel
-@onready var copy_path_button: Button = %CopyPathButton
-@onready var open_directory_button: Button = %OpenDirectoryButton
+@onready var open_folder_button: Button = %OpenFolderButton
+@onready var hero_card: PanelContainer = %HeroCard
+@onready var count_label: Label = %CountLabel
+@onready var size_label: Label = %SizeLabel
+@onready var section_row: HBoxContainer = %SectionRow
 @onready var list: VBoxContainer = %DownloadList
-@onready var empty_label: Label = %DownloadEmptyLabel
+@onready var empty_state: VBoxContainer = %DownloadEmpty
+@onready var empty_action_button: Button = %EmptyActionButton
 
 func setup(controller: MusicAppShowcaseController) -> void:
 	_controller = controller
@@ -30,72 +35,77 @@ func bind() -> void:
 		return
 	_is_bound = true
 	back_button.pressed.connect(close_popup)
-	copy_path_button.pressed.connect(_on_copy_path_pressed)
-	open_directory_button.pressed.connect(_on_open_directory_pressed)
+	open_folder_button.pressed.connect(_on_open_folder_pressed)
+	empty_action_button.pressed.connect(_on_empty_action_pressed)
 
 func on_popup_shown() -> void:
 	refresh()
 
 func refresh() -> void:
-	if path_label == null or summary_label == null or list == null:
+	if list == null:
 		return
 	var records: Array[MusicDownloadRecordData] = []
 	if _management_controller != null:
 		records = _management_controller.get_downloads()
-		path_label.text = _management_controller.get_download_directory()
-		summary_label.text = _management_controller.get_summary_text()
-	else:
-		path_label.text = ""
-		summary_label.text = ""
+	_visible_track_ids.clear()
+	for record in records:
+		if record != null and not record.track_id.is_empty():
+			_visible_track_ids.append(record.track_id)
 	_sync_rows(records)
+	var has_records := not records.is_empty()
+	if count_label != null:
+		count_label.text = str(records.size())
+	if size_label != null and _management_controller != null:
+		size_label.text = _management_controller.get_total_size_text()
+	if hero_card != null:
+		hero_card.visible = has_records
+	if section_row != null:
+		section_row.visible = has_records
+	if empty_state != null:
+		empty_state.visible = not has_records
 
+## 按 track_id 复用行，避免每次刷新重建（删除后列表会立刻变短）。
 func _sync_rows(records: Array[MusicDownloadRecordData]) -> void:
 	var wanted := {}
 	for record in records:
 		if record != null and not record.track_id.is_empty():
 			wanted[record.track_id] = record
 
-	# 先移除已不存在的曲目行。
-	for child in list.get_children():
-		if child == empty_label:
+	for track_id in _rows.keys():
+		if wanted.has(track_id):
 			continue
-		var track_id := str(child.get_meta("track_id", ""))
-		if not wanted.has(track_id):
-			list.remove_child(child)
-			child.queue_free()
+		var stale: Node = _rows[track_id]
+		_rows.erase(track_id)
+		if is_instance_valid(stale):
+			list.remove_child(stale)
+			stale.queue_free()
 
-	var ordered_rows: Array[Node] = []
-	for track_id in wanted.keys():
-		var row: Node = _find_row(track_id)
-		if row == null:
+	var index := 0
+	for record in records:
+		if record == null or record.track_id.is_empty():
+			continue
+		var row: Node = _rows.get(record.track_id)
+		if row == null or not is_instance_valid(row):
 			row = DownloadRowScene.instantiate()
 			list.add_child(row)
-			row.set_meta("track_id", track_id)
+			row.play_pressed.connect(_on_row_play_pressed)
 			row.delete_pressed.connect(_on_row_delete_pressed)
-		row.configure(wanted[track_id])
-		ordered_rows.append(row)
+			_rows[record.track_id] = row
+		row.configure(record)
+		list.move_child(row, index)
+		index += 1
 
-	for index in ordered_rows.size():
-		list.move_child(ordered_rows[index], index)
-	if empty_label != null:
-		list.move_child(empty_label, list.get_child_count() - 1)
-		empty_label.visible = records.is_empty()
-
-func _find_row(track_id: String) -> Node:
-	for child in list.get_children():
-		if child == empty_label:
-			continue
-		if str(child.get_meta("track_id", "")) == track_id:
-			return child
-	return null
-
-func _on_copy_path_pressed() -> void:
-	if _management_controller != null:
-		_management_controller.copy_download_directory()
-
-func _on_open_directory_pressed() -> void:
+func _on_open_folder_pressed() -> void:
 	if _management_controller != null:
 		_management_controller.open_download_directory()
+
+func _on_empty_action_pressed() -> void:
+	if _management_controller != null:
+		_management_controller.open_plugin_browser()
+
+func _on_row_play_pressed(track_id: String) -> void:
+	if _management_controller != null:
+		_management_controller.play_download(track_id, _visible_track_ids)
 
 func _on_row_delete_pressed(track_id: String) -> void:
 	if _management_controller == null:

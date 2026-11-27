@@ -51,7 +51,7 @@ func get_popup_manager() -> DX_PopupManager:
 	return DX.popup as DX_PopupManager
 
 ## 按弹窗 ID 获取已创建的弹窗实例。
-func get_popup(popup_id: int):
+func get_popup(popup_id: StringName):
 	var popup_manager := get_popup_manager()
 	if popup_manager == null or not popup_manager.has_method("get_popup"):
 		return null
@@ -65,7 +65,7 @@ func get_current_popup():
 	return popup_manager.get_current_popup()
 
 ## 打开指定弹窗，并在支持时注入 showcase 控制器。
-func show_popup(popup_id: int, layer_override: int = -1):
+func show_popup(popup_id: StringName, layer_override: int = -1):
 	var popup_manager := get_popup_manager()
 	if popup_manager == null:
 		return null
@@ -77,7 +77,7 @@ func show_popup(popup_id: int, layer_override: int = -1):
 
 ## 打开音乐应用首页弹窗。
 func show_home_popup() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_HOME)
+	show_popup(MusicAppPopupIds.HOME)
 
 ## 弹出通用提示对话框。
 func show_common_alert(title: String, message: String) -> void:
@@ -86,7 +86,7 @@ func show_common_alert(title: String, message: String) -> void:
 		push_error("Popup autoload is not available.")
 		return
 
-	var popup: DX_PopupView = popup_manager.show(DX_PopupRegistry.PopupId.COMMON_DIALOG)
+	var popup: DX_PopupView = popup_manager.show(DX_PopupRegistry.COMMON_DIALOG)
 	if popup is CommonDialogPopup:
 		var dialog: CommonDialogPopup = popup as CommonDialogPopup
 		dialog.show_alert(title, message)
@@ -98,7 +98,7 @@ func show_toast(message: String) -> void:
 	if resolved_controller == null or popup_manager == null:
 		return
 
-	var popup: DX_PopupView = popup_manager.show(DX_PopupRegistry.PopupId.COMMON_TOAST)
+	var popup: DX_PopupView = popup_manager.show(DX_PopupRegistry.COMMON_TOAST)
 	if popup is CommonToastPopup:
 		var toast_popup := popup as CommonToastPopup
 		toast_popup.show_message(message, 104.0 if resolved_controller.mini_player.visible else 28.0)
@@ -112,20 +112,20 @@ func handle_cancel_input(event: InputEvent) -> bool:
 ## 关闭当前非首页弹窗；返回 false 时交给根页面处理二次退出确认。
 func handle_back() -> bool:
 	var current_popup = get_current_popup()
-	if current_popup == null or current_popup == get_popup(DX_PopupRegistry.PopupId.MUSIC_APP_HOME):
+	if current_popup == null or current_popup == get_popup(MusicAppPopupIds.HOME):
 		return false
 
 	var popup_manager := get_popup_manager()
 	if popup_manager == null:
 		return false
 
-	var is_toast_popup: bool = current_popup == get_popup(DX_PopupRegistry.PopupId.COMMON_TOAST)
+	var is_toast_popup: bool = current_popup == get_popup(DX_PopupRegistry.COMMON_TOAST)
 	current_popup.close_popup()
 	if is_toast_popup:
 		# A toast is transient. If it was covering another page, that page is
 		# still the active destination and should consume this back press.
 		var underlying_popup = get_current_popup()
 		return underlying_popup != null and underlying_popup != get_popup(
-			DX_PopupRegistry.PopupId.MUSIC_APP_HOME
+			MusicAppPopupIds.HOME
 		)
 	return true

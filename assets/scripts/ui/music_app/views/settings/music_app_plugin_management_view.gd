@@ -146,7 +146,7 @@ func _on_install_from_file_pressed() -> void:
 	var popup_router = _plugin_management_controller.get_popup_router_controller()
 	if popup_router == null:
 		return
-	_plugin_picker_popup = popup_router.show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLUGIN_FILE_PICKER)
+	_plugin_picker_popup = popup_router.show_popup(MusicAppPopupIds.PLUGIN_FILE_PICKER)
 	if _plugin_picker_popup != null and _plugin_picker_popup.has_signal("plugin_selected"):
 		if not _plugin_picker_popup.plugin_selected.is_connected(_on_plugin_file_picked):
 			_plugin_picker_popup.plugin_selected.connect(_on_plugin_file_picked)
@@ -246,7 +246,7 @@ func _on_plugin_login_requested(plugin_id: String) -> void:
 	if plugin_id.strip_edges().is_empty():
 		return
 	var popup = _plugin_management_controller.show_popup(
-		DX_PopupRegistry.PopupId.MUSIC_APP_BILIBILI_LOGIN
+		MusicAppPopupIds.BILIBILI_LOGIN
 	)
 	if popup != null and popup.has_method("setup"):
 		popup.setup(_controller, _plugin_management_controller)

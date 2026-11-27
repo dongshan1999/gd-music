@@ -1,9 +1,8 @@
 class_name DX_DebugTrigger
 extends Control
 
-const PopupRegistryScript := preload("res://dx/runtime/scripts/managers/popup/popup_registry.gd")
 const PopupViewScript := preload("res://dx/runtime/scripts/managers/popup/popup_view.gd")
-const DEBUG_POPUP_ID := PopupRegistryScript.PopupId.DX_DEBUG
+const DEBUG_POPUP_ID := DX_PopupRegistry.DX_DEBUG
 const DEBUG_POPUP_SCENE := preload("res://dx/runtime/scenes/debug/dx_debug_popup.tscn")
 
 @export var showcase_path: NodePath = NodePath("..")

@@ -5,7 +5,7 @@ var _failures := PackedStringArray()
 func _ready() -> void:
 	# Redirect the autoload too: this test must never change the user's library.
 	DX.save.save_path = OS.get_cache_dir().path_join("gdmusic-focus-save-test/autoload.json")
-	DX.save.data = DX_SaveData.new()
+	DX.save.reset_data()
 	call_deferred("_run")
 
 func _run() -> void:

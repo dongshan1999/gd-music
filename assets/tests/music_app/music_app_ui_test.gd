@@ -3,6 +3,7 @@ extends Node
 
 const PageScript = preload("res://assets/scripts/ui/music_app/music_app_page.gd")
 const SceneRegistry = preload("res://dx/runtime/scripts/managers/popup/popup_registry.gd")
+const MusicAppPopupIdsScript = preload("res://assets/scripts/constants/music_app_popup_ids.gd")
 var failures: Array[String] = []
 var viewport: SubViewport
 
@@ -24,6 +25,7 @@ func _check(condition: bool, message: String) -> void:
 
 func _run() -> void:
 	TranslationServer.set_locale("zh_CN")
+	MusicAppPopupIdsScript.register_all()
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(430, 932)
 	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -31,18 +33,18 @@ func _run() -> void:
 	DirAccess.make_dir_recursive_absolute("/tmp/gdmusic-ui")
 	for dimensions in [Vector2i(430, 932), Vector2i(320, 568)]:
 		viewport.size = dimensions
-		for id in SceneRegistry.POPUP_SCENES:
-			if id == SceneRegistry.PopupId.DX_DEBUG:
+		for id in SceneRegistry.get_registered_ids():
+			if id == DX_PopupRegistry.DX_DEBUG:
 				continue
 			var page: Control = SceneRegistry.get_scene(id).instantiate()
 			viewport.add_child(page)
 			page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 			await get_tree().process_frame
-			if id == SceneRegistry.PopupId.COMMON_DIALOG:
+			if id == DX_PopupRegistry.COMMON_DIALOG:
 				page.show_confirm("移除这首歌曲？", "歌曲将从当前播放队列中移除。你可以随时从资料库重新添加。")
-			elif id == SceneRegistry.PopupId.COMMON_TOAST:
+			elif id == DX_PopupRegistry.COMMON_TOAST:
 				page.show_message("已添加到资料库")
-			elif id == SceneRegistry.PopupId.MUSIC_APP_HOME:
+			elif id == MusicAppPopupIds.HOME:
 				var labels := ["推荐歌单", "榜单", "播放历史", "本地音乐"]
 				for index in 4:
 					page.feature_cards[index].configure(index, MusicAppHomeView.FEATURE_CARD_ICONS[index], labels[index])
@@ -50,17 +52,17 @@ func _run() -> void:
 					var row = preload("res://assets/scenes/ui/music_app/home/home_playlist_row.tscn").instantiate()
 					page.home_list.add_child(row)
 					row.configure(index, "", "我喜欢" if index == 0 else "夜晚的旋律 · %d" % index, 24 + index, index > 0)
-			elif id == SceneRegistry.PopupId.MUSIC_APP_PLAYBACK_QUEUE:
+			elif id == MusicAppPopupIds.PLAYBACK_QUEUE:
 				for index in 12:
 					var row = preload("res://assets/scenes/ui/music_app/playback_queue/playback_queue_row.tscn").instantiate()
 					page.queue_list.add_child(row)
 					row.configure(index, "漫长的旅途 · 第 %d 首" % index, "陈粒 · 如也", "本地音乐", index == 0)
-			elif id == SceneRegistry.PopupId.MUSIC_APP_PLUGIN_BROWSER:
+			elif id == MusicAppPopupIds.PLUGIN_BROWSER:
 				for index in 3:
 					var row = preload("res://assets/scenes/ui/music_app/plugin_browser/plugin_history_tag.tscn").instantiate()
 					page.get_node("%HistoryTagsContainer").add_child(row)
 					row.configure(["陈粒", "周杰伦", "适合夜晚的音乐"][index])
-			elif id == SceneRegistry.PopupId.MUSIC_APP_PLUGIN_MANAGEMENT:
+			elif id == MusicAppPopupIds.PLUGIN_MANAGEMENT:
 				page.empty_label.hide()
 				var card = preload("res://assets/scenes/ui/music_app/settings/music_app_plugin_management_item.tscn").instantiate()
 				page.plugin_list.add_child(card)
@@ -70,22 +72,22 @@ func _run() -> void:
 					await page._reload_plugins_deferred()
 			for frame in 6:
 				await get_tree().process_frame
-			if id == SceneRegistry.PopupId.MUSIC_APP_HOME:
+			if id == MusicAppPopupIds.HOME:
 				await _test_home_feedback(page, dimensions)
-			if id == SceneRegistry.PopupId.MUSIC_APP_PLUGIN_BROWSER:
+			if id == MusicAppPopupIds.PLUGIN_BROWSER:
 				_test_plugin_pagination(page)
 			_check(page.size.x <= dimensions.x + 1, "%s exceeds viewport width %d" % [page.name, dimensions.x])
 			var body: Control = page.get_node_or_null("Margin")
 			if body != null:
 				_check(body.size.x <= dimensions.x, "%s body exceeds width" % page.name)
-			if id == SceneRegistry.PopupId.MUSIC_APP_PLAYER:
+			if id == MusicAppPopupIds.PLAYER:
 				var cover: Control = page.get_node("%CoverPanel")
 				_check(cover.size.y <= page.album_stage.size.y + 1, "Artwork must fit stage on short screens")
 				_check(page.get_node("%PlayerPlayButton").get_global_rect().end.y < dimensions.y, "Transport controls must remain on screen")
-			if id == SceneRegistry.PopupId.MUSIC_APP_PLAYBACK_QUEUE:
+			if id == MusicAppPopupIds.PLAYBACK_QUEUE:
 				var sheet: Control = page.get_node("Sheet")
 				_check(sheet.position.y >= 0 and sheet.get_rect().end.y <= dimensions.y + 1, "Queue must fit screen")
-			if id == SceneRegistry.PopupId.COMMON_DIALOG:
+			if id == DX_PopupRegistry.COMMON_DIALOG:
 				var panel: Control = page.get_node("%Panel")
 				_check(panel.size.y > 100 and panel.size.x <= dimensions.x, "Dialog must size to its content")
 			if DisplayServer.get_name() != "headless":

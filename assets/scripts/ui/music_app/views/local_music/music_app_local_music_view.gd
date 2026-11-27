@@ -33,6 +33,7 @@ var _folder_chip_buttons: Array[Button] = []
 var _rows: Array[MusicAppLocalMusicRow] = []
 var _first_slot := -1
 var _row_pool_size := -1
+var _downloaded_track_ids: Dictionary = {}
 
 ## 注入本地音乐页控制器并完成首次绑定与渲染。
 func setup(controller: MusicAppShowcaseController) -> void:
@@ -54,19 +55,26 @@ func bind() -> void:
 	scan_music_button.pressed.connect(_open_native_import)
 	%ImportMusicButton.pressed.connect(_open_native_import)
 	%ImportMusicButton.text = tr("music_app.ui.import")
+	%DownloadManagementButton.pressed.connect(_open_download_management)
 	local_music_scroll.get_v_scroll_bar().value_changed.connect(_on_scroll_value_changed)
 	local_music_scroll.resized.connect(_on_scroll_resized)
+	var downloads = _controller.get_download_controller()
+	if downloads != null:
+		downloads.download_state_changed.connect(_on_download_state_changed)
+		downloads.download_finished.connect(_on_download_finished)
 
 ## 刷新本地音乐列表、空态文案与当前可见曲目索引。
 func refresh() -> void:
 	if _controller == null:
 		return
-	local_music_empty_label.text = "%s\n%s" % [
+	local_music_empty_label.text = "%s\n%s\n%s" % [
 		tr("music_app.local.empty_line1"),
-		tr("music_app.local.empty_line2")
+		tr("music_app.local.empty_line2"),
+		"下载的歌曲也会自动出现在这里"
 	]
 	_refresh_folder_chips()
 
+	_downloaded_track_ids = _local_music_controller.get_downloaded_track_ids()
 	_visible_track_ids = _local_music_controller.get_local_track_ids()
 	_first_slot = -1
 	_row_pool_size = -1
@@ -117,7 +125,9 @@ func _refresh_visible_rows() -> void:
 		row.position = Vector2(0, slot * ROW_STRIDE)
 		row.size = Vector2(list_width, ROW_HEIGHT)
 		var track_id := _visible_track_ids[slot]
-		row.configure(slot, _local_music_controller.get_track(track_id))
+		var track: TrackData = _local_music_controller.get_track(track_id)
+		var badge := "已下载" if _downloaded_track_ids.has(track_id) else ""
+		row.configure(slot, track, badge)
 
 ## 维持行节点池大小，池内行随滚动复用。
 func _sync_row_pool(target_size: int) -> void:
@@ -133,6 +143,15 @@ func _sync_row_pool(target_size: int) -> void:
 
 func _on_scroll_value_changed(_value: float) -> void:
 	_refresh_visible_rows()
+
+## 下载状态变化时，已下载曲目要立刻出现在列表里（下载页通常盖在上层）。
+func _on_download_state_changed(_track_id: String) -> void:
+	if is_visible_in_tree():
+		refresh()
+
+func _on_download_finished(_track_id: String, _record) -> void:
+	if is_visible_in_tree():
+		refresh()
 
 func _on_scroll_resized() -> void:
 	_first_slot = -1
@@ -166,6 +185,11 @@ func _on_native_import_finished() -> void:
 
 func _open_plugin_search() -> void:
 	_local_music_controller.open_plugin_browser()
+
+## 右上角菜单里的「下载列表」：直接进下载管理页。
+func _open_download_management() -> void:
+	_hide_menu()
+	_local_music_controller.open_download_management()
 
 
 func _refresh_folder_chips() -> void:

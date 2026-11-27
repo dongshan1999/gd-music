@@ -61,27 +61,27 @@ func delete_playlist(index: int) -> bool:
 func open_playlist(index: int) -> bool:
 	if not _select_playlist(index):
 		return false
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYLIST)
+	show_popup(MusicAppPopupIds.PLAYLIST)
 	return true
 
 ## 打开本地音乐页面。
 func open_local_music() -> void:
-	var popup = show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_LOCAL_MUSIC)
+	var popup = show_popup(MusicAppPopupIds.LOCAL_MUSIC)
 	if popup != null and popup.has_method("open_page"):
 		popup.open_page()
 
 ## 打开播放历史页面。
 func open_history() -> void:
-	var popup = show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_HISTORY)
+	var popup = show_popup(MusicAppPopupIds.HISTORY)
 	if popup != null and popup.has_method("open_page"):
 		popup.open_page()
 
 ## 打开插件音乐浏览页。
 func open_plugin_browser() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLUGIN_BROWSER)
+	show_popup(MusicAppPopupIds.PLUGIN_BROWSER)
 
 func open_settings() -> void:
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_SETTINGS)
+	show_popup(MusicAppPopupIds.SETTINGS)
 
 ## 处理首页功能入口点击。
 func open_feature_card(index: int) -> bool:

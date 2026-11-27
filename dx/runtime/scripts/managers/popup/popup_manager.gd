@@ -1,8 +1,6 @@
 class_name DX_PopupManager
 extends Node
 
-const PopupId = DX_PopupRegistry.PopupId
-
 signal popup_shown(popup_id, popup)
 signal popup_hidden(popup_id)
 
@@ -14,7 +12,7 @@ var _popup_stacks := {
 	DX_PopupView.PopupLayer.FULLSCREEN: [],
 }
 
-func show(popup_id: int, layer_override: int = -1) -> DX_PopupView:
+func show(popup_id: StringName, layer_override: int = -1) -> DX_PopupView:
 	var existing_popup := get_popup(popup_id)
 	if existing_popup != null:
 		_bring_popup_to_front(existing_popup)
@@ -24,7 +22,7 @@ func show(popup_id: int, layer_override: int = -1) -> DX_PopupView:
 
 	return _show_new_popup(popup_id, layer_override)
 
-func _show_new_popup(popup_id: int, layer_override: int = -1) -> DX_PopupView:
+func _show_new_popup(popup_id: StringName, layer_override: int = -1) -> DX_PopupView:
 	if not DX_PopupRegistry.has_popup(popup_id):
 		push_error("Popup id is not registered: %s" % popup_id)
 		return null
@@ -58,7 +56,7 @@ func _show_new_popup(popup_id: int, layer_override: int = -1) -> DX_PopupView:
 	popup_shown.emit(popup_id, popup)
 	return popup
 
-func get_popup(popup_id: int) -> DX_PopupView:
+func get_popup(popup_id: StringName) -> DX_PopupView:
 	var popup_entry := _find_popup_entry(popup_id)
 	if popup_entry.is_empty():
 		return null
@@ -78,7 +76,7 @@ func hide_popup(target_popup: DX_PopupView) -> void:
 	if popup_entry.is_empty():
 		return
 
-	var popup_id: int = int(popup_entry.get("id", -1))
+	var popup_id: StringName = popup_entry.get("id", &"")
 	var popup: DX_PopupView = popup_entry.get("popup") as DX_PopupView
 	if is_instance_valid(popup):
 		popup._popup_close()
@@ -131,7 +129,7 @@ func _stretch_popup(popup: Control) -> void:
 	popup.offset_right = 0.0
 	popup.offset_bottom = 0.0
 
-func _push_popup_entry(popup_layer: int, popup_id: int, popup: DX_PopupView) -> void:
+func _push_popup_entry(popup_layer: int, popup_id: StringName, popup: DX_PopupView) -> void:
 	var layer_stack: Array = _popup_stacks.get(popup_layer, [])
 	layer_stack.append({
 		"id": popup_id,
@@ -139,7 +137,7 @@ func _push_popup_entry(popup_layer: int, popup_id: int, popup: DX_PopupView) -> 
 	})
 	_popup_stacks[popup_layer] = layer_stack
 
-func _touch_popup_entry(popup_id: int, popup: DX_PopupView) -> void:
+func _touch_popup_entry(popup_id: StringName, popup: DX_PopupView) -> void:
 	var popup_entry := _find_popup_entry(popup_id)
 	if popup_entry.is_empty():
 		return
@@ -159,7 +157,7 @@ func _touch_popup_entry(popup_id: int, popup: DX_PopupView) -> void:
 	})
 	_popup_stacks[popup_layer] = layer_stack
 
-func _find_popup_entry(popup_id: int) -> Dictionary:
+func _find_popup_entry(popup_id: StringName) -> Dictionary:
 	_prune_invalid_popup_entries()
 
 	for popup_layer in [
@@ -169,7 +167,7 @@ func _find_popup_entry(popup_id: int) -> Dictionary:
 		var layer_stack: Array = _popup_stacks.get(popup_layer, [])
 		for index in range(layer_stack.size() - 1, -1, -1):
 			var popup_entry: Dictionary = layer_stack[index]
-			if int(popup_entry.get("id", -1)) != popup_id:
+			if popup_entry.get("id", &"") != popup_id:
 				continue
 			return {
 				"layer": popup_layer,

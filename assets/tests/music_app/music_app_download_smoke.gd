@@ -31,7 +31,7 @@ var _failures := PackedStringArray()
 
 func _ready() -> void:
 	DX.save.save_path = OS.get_cache_dir().path_join("gdmusic-download-smoke/autoload.json")
-	DX.save.data = DX_SaveData.new()
+	DX.save.reset_data()
 	call_deferred("_run")
 
 func _run() -> void:

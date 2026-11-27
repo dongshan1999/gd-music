@@ -90,6 +90,51 @@ func delete_selected_playlist_tracks(slot_indices: Array) -> int:
 	playlist.count = playlist.tracks.size()
 	return normalized_slots.size()
 
+## 批量把曲目加入系统“我喜欢”歌单，返回新增数量。
+func add_tracks_to_favorite(track_ids: Array[String]) -> int:
+	var playlist_state_controller = get_playlist_state_controller()
+	if playlist_state_controller == null:
+		return 0
+	var added: int = playlist_state_controller.add_tracks_to_favorite(track_ids)
+	if added > 0:
+		_mark_dirty_after_tracks_changed()
+	return added
+
+## 批量把曲目加入指定歌单，返回新增数量。
+func add_tracks_to_playlist(playlist_index: int, track_ids: Array[String]) -> int:
+	var playlist_state_controller = get_playlist_state_controller()
+	if playlist_state_controller == null:
+		return 0
+	var added: int = playlist_state_controller.add_tracks_to_playlist(playlist_index, track_ids)
+	if added > 0:
+		_mark_dirty_after_tracks_changed()
+	return added
+
+## 批量把曲目追加到播放队列，返回实际加入数量。
+func append_tracks_to_queue(track_ids: Array[String]) -> int:
+	var playback_controller = get_playback_controller()
+	if playback_controller == null:
+		return 0
+	return playback_controller.append_tracks_to_queue(track_ids)
+
+## 返回可编辑歌单的索引与标题，供批量收藏时选择目标歌单。
+func get_savable_playlists() -> Array:
+	var result := []
+	var playlists: Array[PlaylistData] = get_playlists_ref()
+	for index in playlists.size():
+		var playlist: PlaylistData = playlists[index]
+		if playlist == null or MusicAppStateData.is_system_favorite_playlist(playlist):
+			continue
+		if playlist.mark == "__plugin_collection__":
+			continue
+		result.append({"index": index, "title": playlist.title})
+	return result
+
+func _mark_dirty_after_tracks_changed() -> void:
+	var save_manager := get_save_manager()
+	if save_manager != null:
+		save_manager.save(false)
+
 func show_empty_playlist_placeholder() -> void:
 	show_toast("这个歌单里还没有可播放歌曲。")
 
@@ -151,7 +196,7 @@ func _play_track_list(track_ids: Array[String], start_slot_index: int, autoplay:
 		return false
 	if not playback_controller.play_queue_index(playback_controller.get_playback_queue_index(), autoplay):
 		return false
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYER)
+	show_popup(MusicAppPopupIds.PLAYER)
 	return true
 
 func cleanup_temporary_collection() -> void:

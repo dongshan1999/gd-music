@@ -29,6 +29,23 @@ func normalize() -> void:
 	source = source.strip_edges()
 	plugin_id = plugin_id.strip_edges()
 
+## 搜索结果标题常带「1. 」这类序号前缀，展示时去掉，不写回存档。
+static var _order_prefix_regex: RegEx
+
+func get_display_title() -> String:
+	var text := title.strip_edges()
+	if text.is_empty():
+		if file_path.is_empty():
+			return ""
+		return file_path.get_file().get_basename()
+	if _order_prefix_regex == null:
+		_order_prefix_regex = RegEx.create_from_string("^\\s*\\d{1,3}\\s*[.、．]\\s*")
+	var result := _order_prefix_regex.search(text)
+	if result == null:
+		return text
+	var stripped := text.substr(result.get_end()).strip_edges()
+	return stripped if not stripped.is_empty() else text
+
 static func make_local_id(path: String) -> String:
 	var normalized_path := path.strip_edges().replace("\\", "/")
 	if normalized_path.is_empty():

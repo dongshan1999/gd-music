@@ -55,3 +55,7 @@ locale/translations=PackedStringArray("res://assets/translations/music_app.en.tr
 
 textures/vram_compression/import_etc2_astc=true
 viewport/transparent_background=true
+
+[dx]
+
+save/data_script="res://assets/scripts/save/music/music_app_save_data.gd"

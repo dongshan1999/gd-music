@@ -70,7 +70,9 @@ func ensure_plugin_tracks_from_search_results(items: Array[Dictionary], plugin_i
 			indices.append(index)
 	return indices
 
-## 按搜索页语义播放单曲：空队列播放全部结果，非空队列把当前单曲放到队首播放。
+## 按搜索页语义播放单曲：整个结果列表按当前顺序进播放队列，从点中的那首开始播。
+## 与歌单 / 本地音乐 / 历史页保持一致——用户点单曲时，期望的是「这张列表都进队列」，
+## 而不是把当前队列换成一首歌（那样连播到下一首时就断了）。
 func play_search_result(
 	items: Array[Dictionary],
 	selected_result_index: int,
@@ -88,8 +90,6 @@ func play_search_result(
 	if selected_index < 0:
 		return false
 	var selected_id := get_tracks_ref()[selected_index].id
-	if playback.has_playback_queue():
-		return playback.play_track_at_queue_top(selected_id)
 	var ids: Array[String] = []
 	for index in ensure_plugin_tracks_from_search_results(items, plugin_id):
 		var id := get_tracks_ref()[index].id
@@ -140,7 +140,7 @@ func open_collection_result(item: Dictionary, plugin_id: String, collection_type
 	get_playlists_ref().append(playlist)
 	set_selected_playlist_index(get_playlists_ref().size() - 1)
 	var popup = get_popup_router_controller().show_popup(
-		DX_PopupRegistry.PopupId.MUSIC_APP_PLAYLIST,
+		MusicAppPopupIds.PLAYLIST,
 		DX_PopupView.PopupLayer.FULLSCREEN
 	)
 
@@ -197,3 +197,41 @@ func resolve_track_plugin_source(track_id: String, quality: String = "standard")
 func resolve_track_plugin_lyric(track_id: String) -> Dictionary:
 	var plugins = get_plugin_controller()
 	return await plugins.get_lyric(get_track_by_id(track_id)) if plugins != null else {}
+
+## 搜索指定插件的指定页，返回插件原始响应；空字典代表失败。
+func search_plugin_page(plugin_id: String, query: String, page: int, search_type: String) -> Dictionary:
+	var plugins = get_plugin_controller()
+	if plugins == null:
+		return {}
+	return await plugins.search(plugin_id, query, page, search_type)
+
+## 最近一次插件宿主操作的错误信息。
+func get_plugin_last_error() -> String:
+	var plugins = get_plugin_controller()
+	return "" if plugins == null else str(plugins.last_error)
+
+## 从本地文件安装插件。
+func install_plugin_from_file(plugin_path: String) -> Dictionary:
+	var plugins = get_plugin_controller()
+	if plugins == null:
+		return {}
+	return plugins.install_plugin_from_file(plugin_path)
+
+## 从 URL 安装插件。
+func install_plugin_from_url(plugin_url: String) -> bool:
+	var plugins = get_plugin_controller()
+	if plugins == null:
+		return false
+	return plugins.install_plugin_from_url(plugin_url)
+
+## 列出当前已加载的插件描述。
+func list_plugins() -> Array[Dictionary]:
+	var plugins = get_plugin_controller()
+	if plugins == null:
+		return []
+	return plugins.list_plugins()
+
+## 刷新插件宿主，不额外打印错误（由调用方展示）。
+func refresh_plugin_host() -> bool:
+	var plugins = get_plugin_controller()
+	return false if plugins == null else plugins.refresh_plugins()

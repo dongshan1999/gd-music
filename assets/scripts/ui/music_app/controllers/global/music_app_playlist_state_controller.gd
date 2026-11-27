@@ -113,6 +113,37 @@ func track_key(track: TrackData) -> String:
 		return ""
 	return track.id.strip_edges()
 
+## 批量把曲目加入系统“我喜欢”歌单，返回新增数量。
+func add_tracks_to_favorite(track_ids: Array[String]) -> int:
+	var favorite_playlist := get_or_create_favorite_playlist()
+	favorite_playlist.tracks = _normalize_track_ids(favorite_playlist.tracks)
+	var added := 0
+	for track_id in track_ids:
+		var normalized := str(track_id).strip_edges()
+		if normalized.is_empty() or favorite_playlist.tracks.has(normalized):
+			continue
+		favorite_playlist.tracks.append(normalized)
+		added += 1
+	favorite_playlist.count = favorite_playlist.tracks.size()
+	return added
+
+## 批量把曲目加入指定歌单，返回新增数量。
+func add_tracks_to_playlist(playlist_index: int, track_ids: Array[String]) -> int:
+	var playlists: Array[PlaylistData] = get_playlists_ref()
+	if playlist_index < 0 or playlist_index >= playlists.size():
+		return 0
+	var playlist: PlaylistData = playlists[playlist_index]
+	playlist.tracks = _normalize_track_ids(playlist.tracks)
+	var added := 0
+	for track_id in track_ids:
+		var normalized := str(track_id).strip_edges()
+		if normalized.is_empty() or playlist.tracks.has(normalized):
+			continue
+		playlist.tracks.append(normalized)
+		added += 1
+	playlist.count = playlist.tracks.size()
+	return added
+
 func _normalize_track_ids(source: Array) -> Array[String]:
 	var result: Array[String] = []
 	var track_ids := _build_track_id_map()

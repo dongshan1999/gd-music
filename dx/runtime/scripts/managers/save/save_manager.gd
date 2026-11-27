@@ -9,13 +9,35 @@ const SAVE_BACKUP_SUFFIX := ".bak"
 const SAVE_TEMP_SUFFIX := ".tmp"
 const AUTO_SAVE_INTERVAL_MSEC := 60 * 1000
 const AUTO_SAVE_DELAY_EXTENSION_MSEC := 3 * 1000
+const SAVE_DATA_SCRIPT_SETTING := "dx/save/data_script"
 
 var dx: Node
 var save_path := DEFAULT_SAVE_PATH
 var save_split_char_limit := DEFAULT_SAVE_SPLIT_CHAR_LIMIT
-var data = DX_SaveData.new()
+var data: DX_SaveData
 var _is_dirty: bool = false
 var _next_save_at_msec: int = -1
+
+func _init() -> void:
+	data = _create_data()
+
+## 应用通过 `[dx] save/data_script` 指定存档子类；未配置时回退到空基类。
+func _create_data() -> DX_SaveData:
+	var path := str(ProjectSettings.get_setting(SAVE_DATA_SCRIPT_SETTING, ""))
+	if not path.is_empty():
+		var script: Variant = load(path)
+		if script is Script:
+			var instance: Variant = (script as Script).new()
+			if instance is DX_SaveData:
+				return instance
+		push_warning("dx/save/data_script 指向无效脚本：%s，回退到 DX_SaveData" % path)
+	return DX_SaveData.new()
+
+## 清空运行时数据（测试或需要重置存档时使用），无需知道具体子类。
+func reset_data() -> void:
+	data = _create_data()
+	# 与 load() 保持一致：清掉挂起状态，避免下一次 in_process 把默认数据写回磁盘。
+	_reset_pending_state()
 
 func in_ready() -> void:
 	_ensure_save_dir()
@@ -51,7 +73,7 @@ func save(force: bool = true) -> bool:
 
 func load():
 	var has_existing_file := FileAccess.file_exists(save_path)
-	data = DX_SaveData.new()
+	data = _create_data()
 	var payload: Variant = _load_main_payload()
 	if payload is Dictionary:
 		if data.has_method("sanitize_payload"):

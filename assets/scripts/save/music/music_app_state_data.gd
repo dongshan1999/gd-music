@@ -3,7 +3,7 @@ extends "res://dx/runtime/scripts/serializer/json_object.gd"
 
 const PlaybackStateDataScript := preload("res://assets/scripts/save/music/music_app_playback_state_data.gd")
 
-## 版本号必须保持不变：DX_SaveData.sanitize_payload() 用严格相等比对版本，
+## 版本号必须保持不变：MusicAppSaveData.sanitize_payload() 用严格相等比对版本，
 ## 升版本会把旧存档里的整个 music 节点直接丢弃（曲目、歌单、下载记录全丢）。
 ## 新增字段对旧存档天然向后兼容（缺字段走默认值），因此按新增字段而不升版本。
 const SAVE_VERSION := "0.0.2"

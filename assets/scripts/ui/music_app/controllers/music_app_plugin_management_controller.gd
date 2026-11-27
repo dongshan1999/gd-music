@@ -6,7 +6,7 @@ var last_error := ""
 func ensure_plugins_ready() -> bool:
 	var plugin_controller: MusicAppPluginController = get_plugin_controller()
 	if plugin_controller == null:
-		last_error = "Music plugin controller is not available."
+		last_error = "音乐插件控制器不可用。"
 		return false
 	var ok: bool = plugin_controller.refresh_plugins()
 	last_error = plugin_controller.last_error
@@ -15,7 +15,7 @@ func ensure_plugins_ready() -> bool:
 func list_plugins() -> Array[Dictionary]:
 	var plugin_controller: MusicAppPluginController = get_plugin_controller()
 	if plugin_controller == null:
-		last_error = "Music plugin controller is not available."
+		last_error = "音乐插件控制器不可用。"
 		return []
 	last_error = ""
 	return plugin_controller.list_plugins()
@@ -23,7 +23,7 @@ func list_plugins() -> Array[Dictionary]:
 func install_plugin_from_file(plugin_path: String) -> Dictionary:
 	var plugin_controller: MusicAppPluginController = get_plugin_controller()
 	if plugin_controller == null:
-		last_error = "Music plugin controller is not available."
+		last_error = "音乐插件控制器不可用。"
 		return {}
 	var result: Dictionary = plugin_controller.install_plugin_from_file(plugin_path)
 	last_error = plugin_controller.last_error
@@ -32,7 +32,7 @@ func install_plugin_from_file(plugin_path: String) -> Dictionary:
 func install_plugin_from_android_tree(tree_uri: String) -> Dictionary:
 	var plugin_controller: MusicAppPluginController = get_plugin_controller()
 	if plugin_controller == null:
-		last_error = "Music plugin controller is not available."
+		last_error = "音乐插件控制器不可用。"
 		return {}
 	var result: Dictionary = plugin_controller.install_plugin_from_android_tree(tree_uri)
 	last_error = plugin_controller.last_error
@@ -41,7 +41,7 @@ func install_plugin_from_android_tree(tree_uri: String) -> Dictionary:
 func install_plugin_from_url(plugin_url: String) -> bool:
 	var plugin_controller: MusicAppPluginController = get_plugin_controller()
 	if plugin_controller == null:
-		last_error = "Music plugin controller is not available."
+		last_error = "音乐插件控制器不可用。"
 		return false
 	var ok: bool = plugin_controller.install_plugin_from_url(plugin_url)
 	last_error = plugin_controller.last_error
@@ -50,7 +50,7 @@ func install_plugin_from_url(plugin_url: String) -> bool:
 func uninstall_plugin(plugin_id: String) -> bool:
 	var plugin_controller: MusicAppPluginController = get_plugin_controller()
 	if plugin_controller == null:
-		last_error = "Music plugin controller is not available."
+		last_error = "音乐插件控制器不可用。"
 		return false
 	var ok: bool = plugin_controller.uninstall_plugin(plugin_id)
 	last_error = plugin_controller.last_error

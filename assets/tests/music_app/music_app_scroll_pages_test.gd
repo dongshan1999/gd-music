@@ -4,6 +4,7 @@ extends Node
 ## 而且触摸拖动在手感上 1:1 跟手且不会把行按钮按下去。
 
 const SceneRegistry = preload("res://dx/runtime/scripts/managers/popup/popup_registry.gd")
+const MusicAppPopupIdsScript = preload("res://assets/scripts/constants/music_app_popup_ids.gd")
 const HomeRowScene := preload("res://assets/scenes/ui/music_app/home/home_playlist_row.tscn")
 const BASE_SCROLL_SCRIPT := "res://dx/runtime/scripts/component/scroll/scroll_interaction_comp.gd"
 const MUSIC_SCROLL_SCRIPT := "res://assets/scripts/ui/music_app/music_app_scroll.gd"
@@ -16,6 +17,7 @@ func _ready() -> void:
 
 func _run() -> void:
 	TranslationServer.set_locale("zh_CN")
+	MusicAppPopupIdsScript.register_all()
 	viewport = SubViewport.new()
 	viewport.size = Vector2i(430, 932)
 	add_child(viewport)
@@ -27,8 +29,8 @@ func _run() -> void:
 
 func _test_every_page_has_scroll_interaction() -> void:
 	var found_pages := 0
-	for id in SceneRegistry.POPUP_SCENES:
-		if id == SceneRegistry.PopupId.DX_DEBUG:
+	for id in SceneRegistry.get_registered_ids():
+		if id == DX_PopupRegistry.DX_DEBUG:
 			continue
 		var page: Control = SceneRegistry.get_scene(id).instantiate()
 		viewport.add_child(page)
@@ -63,7 +65,7 @@ func _collect_scroll_interactions(node: Node, out: Array[Node]) -> void:
 		_collect_scroll_interactions(child, out)
 
 func _test_home_list_touch_drag() -> void:
-	var page: Control = SceneRegistry.get_scene(SceneRegistry.PopupId.MUSIC_APP_HOME).instantiate()
+	var page: Control = SceneRegistry.get_scene(MusicAppPopupIds.HOME).instantiate()
 	viewport.add_child(page)
 	page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var opened := [0]

@@ -1,5 +1,6 @@
 class_name MusicAppPlaylistView
 extends "res://assets/scripts/ui/music_app/music_app_page.gd"
+const TrackTargetPanelScript := preload("res://assets/scripts/ui/music_app/views/common/music_app_track_target_panel.gd")
 
 const MusicAppScriptPathsType := preload("res://assets/scripts/constants/music_app_script_paths.gd")
 const MusicAppIconsType := preload("res://assets/scripts/constants/music_app_icons.gd")
@@ -8,6 +9,7 @@ const PLAYLIST_SONG_ROW_SCENE := preload(MusicAppScriptPathsType.PLAYLIST_SONG_R
 const MODE_NORMAL := MusicAppPlaylistSongRow.MODE_NORMAL
 const MODE_SORT := MusicAppPlaylistSongRow.MODE_SORT
 const MODE_DELETE := MusicAppPlaylistSongRow.MODE_DELETE
+const MODE_SELECT := MusicAppPlaylistSongRow.MODE_SELECT
 const SONG_ROWS_PER_FRAME := 6
 
 var _controller: MusicAppShowcaseController
@@ -19,6 +21,8 @@ var _visible_track_ids: Array[String] = []
 var _dragging_slot_index := -1
 var _collection_saved := false
 var _song_render_generation := 0
+var _target_panel
+var _add_selected_button: Button
 
 @onready var playlist_back_button: Button = %PlaylistBackButton
 @onready var playlist_search_button: Button = %PlaylistSearchButton
@@ -30,6 +34,7 @@ var _song_render_generation := 0
 @onready var play_all_icon_rect: TextureRect = %PlayAllIconRect
 @onready var play_all_label: Label = %PlayAllLabel
 @onready var delete_selected_button: Button = %DeleteSelectedButton
+@onready var playlist_actions_row: HBoxContainer = $Margin/PlaylistVBox/PlaylistActionsRow
 @onready var playlist_scroll: ScrollContainer = %PlaylistScroll
 @onready var playlist_empty_label: Label = %PlaylistEmptyLabel
 @onready var playlist_more_menu_scrim: Button = %PlaylistMoreMenuScrim
@@ -64,8 +69,11 @@ func bind() -> void:
 	delete_mode_button.pressed.connect(_enter_delete_mode)
 	if save_collection_button != null:
 		save_collection_button.pressed.connect(_save_collection)
+	_setup_batch_actions()
 
 func refresh() -> void:
+	if _target_panel != null:
+		_target_panel.hide_panel()
 	if _controller == null:
 		return
 
@@ -105,8 +113,18 @@ func refresh() -> void:
 		save_collection_button.text = "已收藏" if _collection_saved else "收藏歌单"
 		save_collection_button.icon = MusicAppIconsType.HEART_FILLED if _collection_saved else MusicAppIconsType.HEART_OUTLINE
 
+## 返回键优先退出排序/删除/多选，避免一按就关掉整个歌单页并丢选择。
+func _unhandled_input(event: InputEvent) -> void:
+	if not visible or _management_mode == MODE_NORMAL:
+		return
+	if event.is_action_pressed("ui_cancel"):
+		_set_management_mode(MODE_NORMAL)
+		get_viewport().set_input_as_handled()
+
 func close_page() -> void:
 	_hide_more_menu()
+	if _target_panel != null:
+		_target_panel.hide_panel()
 	_playlist_controller.cleanup_temporary_collection()
 	close_popup()
 
@@ -118,7 +136,7 @@ func _on_primary_action_pressed() -> void:
 	if _management_mode == MODE_SORT:
 		_set_management_mode(MODE_NORMAL)
 		return
-	if _management_mode == MODE_DELETE:
+	if _management_mode == MODE_DELETE or _management_mode == MODE_SELECT:
 		_toggle_select_all()
 		return
 	if not _playlist_controller.play_selected_playlist_from_start():
@@ -194,7 +212,7 @@ func _save_collection() -> void:
 	if saved:
 		_collection_saved = true
 		refresh()
-		var home_popup = _playlist_controller.get_popup_router_controller().get_popup(DX_PopupRegistry.PopupId.MUSIC_APP_HOME)
+		var home_popup = _playlist_controller.get_popup_router_controller().get_popup(MusicAppPopupIds.HOME)
 		if home_popup != null and home_popup.has_method("refresh"):
 			home_popup.refresh()
 		_playlist_controller.show_toast("专辑已收藏到我的歌单")
@@ -222,12 +240,85 @@ func _enter_delete_mode() -> void:
 		return
 	_set_management_mode(MODE_DELETE)
 
+func _setup_batch_actions() -> void:
+	_add_selected_button = Button.new()
+	_add_selected_button.text = "加入..."
+	_add_selected_button.visible = false
+	_add_selected_button.pressed.connect(_on_add_selected_pressed)
+	playlist_actions_row.add_child(_add_selected_button)
+
+	_target_panel = TrackTargetPanelScript.new()
+	add_child(_target_panel)
+	_target_panel.setup(_playlist_controller)
+	_target_panel.target_chosen.connect(_on_batch_target_chosen)
+
+	var menu_vbox := playlist_more_menu_panel.get_node_or_null("Margin/MenuVBox") as VBoxContainer
+	if menu_vbox == null:
+		return
+	# 沿用「排序/删除」两个菜单项的样式，避免运行时按钮画到面板外面。
+	var style_template := menu_vbox.get_node_or_null("SortModeButton") as Button
+	var select_button := Button.new()
+	select_button.text = "选择歌曲"
+	select_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	select_button.custom_minimum_size = Vector2(0, 38)
+	select_button.add_theme_font_size_override("font_size", 14)
+	select_button.add_theme_color_override("font_color", Color(0.968627, 0.968627, 0.972549, 1))
+	if style_template != null:
+		for style_name in ["normal", "pressed", "hover", "disabled"]:
+			var style := style_template.get_theme_stylebox(style_name)
+			if style != null:
+				select_button.add_theme_stylebox_override(style_name, style)
+	select_button.pressed.connect(_enter_select_mode)
+	menu_vbox.add_child(select_button)
+
+func _enter_select_mode() -> void:
+	_hide_more_menu()
+	if _visible_track_ids.is_empty():
+		_playlist_controller.show_toast("这个歌单里还没有可选择的歌曲。")
+		return
+	_set_management_mode(MODE_SELECT)
+
+func _on_add_selected_pressed() -> void:
+	if _management_mode != MODE_SELECT:
+		return
+	if _selected_slots.is_empty():
+		_playlist_controller.show_toast("请先选择要加入的歌曲。")
+		return
+	_target_panel.show_panel(_selected_slots.size())
+
+func _on_batch_target_chosen(kind: String, playlist_index: int) -> void:
+	var track_ids := _get_selected_track_ids()
+	if track_ids.is_empty():
+		return
+	var added := 0
+	if kind == TrackTargetPanelScript.KIND_FAVORITE:
+		added = _playlist_controller.add_tracks_to_favorite(track_ids)
+	elif kind == TrackTargetPanelScript.KIND_QUEUE:
+		added = _playlist_controller.append_tracks_to_queue(track_ids)
+	elif kind == TrackTargetPanelScript.KIND_PLAYLIST:
+		added = _playlist_controller.add_tracks_to_playlist(playlist_index, track_ids)
+	if added <= 0:
+		refresh()
+		_playlist_controller.show_toast("没有新增歌曲，可能都已在该歌单里。")
+		return
+	_selected_slots.clear()
+	refresh()
+	_playlist_controller.show_toast("已加入 %d 首。" % added)
+
+func _get_selected_track_ids() -> Array[String]:
+	var result: Array[String] = []
+	for slot_index in _selected_slots.keys():
+		var index := int(slot_index)
+		if index >= 0 and index < _visible_track_ids.size():
+			result.append(_visible_track_ids[index])
+	return result
+
 func _set_management_mode(mode: int) -> void:
 	if _management_mode == mode and mode != MODE_DELETE:
 		return
 	_management_mode = mode
 	_dragging_slot_index = -1
-	if mode != MODE_DELETE:
+	if mode != MODE_DELETE and mode != MODE_SELECT:
 		_selected_slots.clear()
 	_refresh_row_modes()
 	_update_action_buttons()
@@ -237,7 +328,9 @@ func _refresh_row_modes() -> void:
 		song_rows[index].set_management_mode(_management_mode, _is_slot_selected(index))
 
 func _update_action_buttons() -> void:
-	delete_selected_button.visible = _management_mode == MODE_DELETE
+	delete_selected_button.visible = _management_mode == MODE_DELETE or _management_mode == MODE_SELECT
+	if _add_selected_button != null:
+		_add_selected_button.visible = _management_mode == MODE_SELECT
 	play_all_icon_rect.visible = _management_mode == MODE_NORMAL
 	if _management_mode == MODE_SORT:
 		play_all_label.text = "完成排序"
@@ -245,12 +338,19 @@ func _update_action_buttons() -> void:
 		play_all_label.text = "取消全选" if _is_all_selected() else "全选"
 		var selected_count := _selected_slots.size()
 		delete_selected_button.text = "删除选择" if selected_count == 0 else "删除选择 %d" % selected_count
+	elif _management_mode == MODE_SELECT:
+		play_all_label.text = "取消全选" if _is_all_selected() else "全选"
+		# 多选没有独立的退出按钮，复用删除键作为「完成」。
+		delete_selected_button.text = "完成"
+		if _add_selected_button != null:
+			var select_count := _selected_slots.size()
+			_add_selected_button.text = "加入..." if select_count == 0 else "加入 %d 首..." % select_count
 	else:
 		play_all_label.text = tr("music_app.playlist.play_all")
 		delete_selected_button.text = "删除选择"
 
 func _toggle_slot_selection(slot_index: int) -> void:
-	if _management_mode != MODE_DELETE:
+	if _management_mode != MODE_DELETE and _management_mode != MODE_SELECT:
 		return
 	if _is_slot_selected(slot_index):
 		_selected_slots.erase(slot_index)
@@ -279,6 +379,9 @@ func _delete_single_slot(slot_index: int) -> void:
 		refresh()
 
 func _delete_selected_slots() -> void:
+	if _management_mode == MODE_SELECT:
+		_set_management_mode(MODE_NORMAL)
+		return
 	if _management_mode != MODE_DELETE:
 		return
 	if _selected_slots.is_empty():

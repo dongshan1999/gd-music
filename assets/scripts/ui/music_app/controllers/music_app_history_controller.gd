@@ -173,7 +173,7 @@ func play_track_list(track_ids: Array[String], slot_index: int) -> bool:
 		return false
 	if not playback_controller.play_queue_index(playback_controller.get_playback_queue_index(), true):
 		return false
-	show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYER)
+	show_popup(MusicAppPopupIds.PLAYER)
 	return true
 
 ## 弹出二次确认后清空播放历史。on_done 在真正清空后回调，用于页面刷新。
@@ -182,7 +182,7 @@ func request_clear_history(on_done: Callable = Callable()) -> void:
 		show_toast(tr("music_app.history.empty_toast"))
 		return
 	_clear_done_callback = on_done
-	var popup = show_popup(DX_PopupRegistry.PopupId.COMMON_DIALOG)
+	var popup = show_popup(DX_PopupRegistry.COMMON_DIALOG)
 	if popup is CommonDialogPopup:
 		var dialog := popup as CommonDialogPopup
 		dialog.show_confirm(

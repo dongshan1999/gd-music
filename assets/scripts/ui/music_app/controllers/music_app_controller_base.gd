@@ -24,12 +24,19 @@ func get_save_manager() -> DX_SaveManager:
 
 ## 返回音乐应用存档状态，不存在时回退到内存态。
 func get_app_state() -> MusicAppStateData:
+	var app_data := _get_app_save_data()
+	if app_data == null:
+		return _fallback_state
+	if app_data.music == null:
+		app_data.music = MusicAppStateDataType.new()
+	return app_data.music
+
+## 音乐字段挂在应用存档子类上，DX_SaveData 基类只声明框架通用字段。
+func _get_app_save_data() -> MusicAppSaveData:
 	var save_manager := get_save_manager()
-	if save_manager != null and save_manager.data != null:
-		if save_manager.data.music == null:
-			save_manager.data.music = MusicAppStateDataType.new()
-		return save_manager.data.music
-	return _fallback_state
+	if save_manager == null:
+		return null
+	return save_manager.data as MusicAppSaveData
 
 ## 返回全局播放列表控制器。
 func get_playback_controller():
@@ -142,8 +149,14 @@ func request_audio_sync() -> void:
 	if playback_state_controller != null:
 		playback_state_controller.request_audio_sync()
 
+## 广播播放列表结构变化，让迷你播放器/播放页/队列弹窗在清空后回到空态。
+func notify_playback_queue_changed() -> void:
+	var playback_state_controller = get_playback_state_controller()
+	if playback_state_controller != null:
+		playback_state_controller.notify_playback_queue_changed()
+
 ## 打开指定弹窗并返回弹窗实例。
-func show_popup(popup_id: int):
+func show_popup(popup_id: StringName):
 	var popup_router_controller = get_popup_router_controller()
 	if popup_router_controller == null:
 		return null

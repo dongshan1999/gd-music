@@ -34,19 +34,18 @@ const BACK_EVENT_DEBOUNCE_MSEC := 120
 var _last_root_back_msec := -1
 var _last_back_event_msec := -BACK_EVENT_DEBOUNCE_MSEC
 
-# @dx_debug_action(name="Toggle Playback", group="Playback")
 func debug_toggle_playback() -> void:
 	toggle_playback()
 
-# @dx_debug_action(name="Refresh Plugins", group="Plugin")
 func debug_refresh_plugins() -> void:
 	_plugin_controller.refresh_plugins()
 
-# @dx_debug_number(name="Engine Time Scale", group="Runtime")
 var debug_engine_time_scale := 1.0
 
-# @dx_debug_string(name="Debug Note", group="Runtime")
 var debug_note := ""
+
+func _enter_tree() -> void:
+	MusicAppPopupIds.register_all()
 
 ## 初始化音乐应用展示层，挂接弹窗宿主、播放器与定时同步逻辑。
 func _ready() -> void:
@@ -137,7 +136,7 @@ func sync_playback_volume() -> void:
 func get_download_controller():
 	return _download_controller
 
-func show_popup(popup_id: int):
+func show_popup(popup_id: StringName):
 	return _popup_router_controller.show_popup(popup_id)
 
 ## 处理返回键，先关闭弹窗，再执行根页面的二次退出确认。

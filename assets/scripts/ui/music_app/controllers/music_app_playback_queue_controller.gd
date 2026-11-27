@@ -66,11 +66,8 @@ func get_queue_rows() -> Array[Dictionary]:
 
 ## 生成播放队列行的标题文案。
 func _get_track_display_title(track: TrackData) -> String:
-	if not track.title.is_empty():
-		return track.title
-	if not track.file_path.is_empty():
-		return track.file_path.get_file().get_basename()
-	return tr("music_app.player.empty_title")
+	var display_title := track.get_display_title()
+	return display_title if not display_title.is_empty() else tr("music_app.player.empty_title")
 
 ## 生成播放队列行的副标题文案。
 func _get_track_display_subtitle(track: TrackData) -> String:

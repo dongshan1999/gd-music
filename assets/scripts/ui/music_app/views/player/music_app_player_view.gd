@@ -8,6 +8,9 @@ const PlaybackFinishedEventScript := preload(MusicAppScriptPathsType.MUSIC_APP_P
 const PlaybackProgressChangedEventScript := preload(
 	MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_PROGRESS_CHANGED_EVENT
 )
+const PlaybackQueueChangedEventScript := preload(
+	MusicAppScriptPathsType.MUSIC_APP_PLAYBACK_QUEUE_CHANGED_EVENT
+)
 const MusicAppLyricParserScript := preload(
 	"res://assets/scripts/ui/music_app/player/music_app_lyric_parser.gd"
 )
@@ -45,7 +48,9 @@ var _download_delete_armed_msec := 0
 const DOWNLOAD_DELETE_CONFIRM_MSEC := 3000
 
 @onready var close_player_button: Button = %ClosePlayerButton
+@onready var download_slot: Control = %DownloadSlot
 @onready var download_button: Button = %DownloadButton
+@onready var download_ring = %DownloadRing
 @onready var now_title_label: Label = %NowTitleLabel
 @onready var now_artist_label: Label = %NowArtistLabel
 @onready var player_source_label: Label = %PlayerSourceLabel
@@ -115,7 +120,7 @@ func _on_track_metadata_gui_input(event: InputEvent) -> void:
 func _open_track_edit() -> void:
 	if _player_controller == null or not _player_controller.has_tracks():
 		return
-	_player_controller.show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_TRACK_EDIT)
+	_player_controller.show_popup(MusicAppPopupIds.TRACK_EDIT)
 
 ## 绑定播放器固定按钮和进度条输入事件。
 func bind() -> void:
@@ -152,6 +157,7 @@ func bind() -> void:
 	DX.signals.subscribe(PlaybackStartedEventScript, _on_playback_started)
 	DX.signals.subscribe(PlaybackFinishedEventScript, _on_playback_finished)
 	DX.signals.subscribe(PlaybackProgressChangedEventScript, _on_playback_progress_changed)
+	DX.signals.subscribe(PlaybackQueueChangedEventScript, _on_playback_queue_changed)
 
 ## 根据当前播放状态刷新播放器文案、图标和进度条。
 func refresh() -> void:
@@ -223,7 +229,7 @@ func refresh() -> void:
 	_refresh_download_button(track)
 
 func open_from_current() -> void:
-	_player_controller.show_popup(DX_PopupRegistry.PopupId.MUSIC_APP_PLAYER)
+	_player_controller.show_popup(MusicAppPopupIds.PLAYER)
 
 func on_popup_shown() -> void:
 	_show_album_view()
@@ -234,6 +240,7 @@ func _exit_tree() -> void:
 	DX.signals.unsubscribe(PlaybackStartedEventScript, _on_playback_started)
 	DX.signals.unsubscribe(PlaybackFinishedEventScript, _on_playback_finished)
 	DX.signals.unsubscribe(PlaybackProgressChangedEventScript, _on_playback_progress_changed)
+	DX.signals.unsubscribe(PlaybackQueueChangedEventScript, _on_playback_queue_changed)
 
 func navigate_back() -> void:
 	close_popup()
@@ -328,16 +335,19 @@ func _on_download_pressed() -> void:
 		_player_controller.show_toast(str(result.get("error", "下载失败")))
 	refresh()
 
-## 同步下载按钮的可见性、图标与进度文案。
+## 同步下载按钮的可见性与环形进度：进度用环表达，不再往按钮里塞百分比文字。
 func _refresh_download_button(track: TrackData) -> void:
-	if not is_instance_valid(download_button):
+	if not is_instance_valid(download_button) or not is_instance_valid(download_slot):
 		return
 	var downloads := _get_download_controller()
 	if downloads == null or track == null or track.plugin_id.is_empty():
-		download_button.visible = false
+		download_slot.visible = false
 		return
-	download_button.visible = true
+	download_slot.visible = true
 	download_button.disabled = false
+	# 图标统一交给环形控件绘制，按钮本身只保留点击区域。
+	download_button.icon = null
+	download_button.text = ""
 	if downloads.is_downloading(track.id):
 		var progress: Dictionary = downloads.get_progress(track.id)
 		var received: int = maxi(0, int(progress.get("received", 0)))
@@ -345,27 +355,20 @@ func _refresh_download_button(track: TrackData) -> void:
 		download_button.disabled = true
 		if total > 0:
 			var ratio := clampf(float(received) / float(total), 0.0, 1.0)
-			download_button.text = "%d%%" % int(roundi(ratio * 100.0))
+			if download_ring != null:
+				download_ring.show_progress(ratio, MusicAppIconsType.DOWNLOAD)
 			download_button.tooltip_text = "正在下载 %s / %s" % [
 				_format_file_size(received),
 				_format_file_size(total),
 			]
 		else:
-			download_button.text = "…"
+			if download_ring != null:
+				download_ring.show_indeterminate(MusicAppIconsType.DOWNLOAD)
 			download_button.tooltip_text = "正在下载…"
-		MusicAppIconsType.apply_icon_button(
-			download_button,
-			MusicAppIconsType.DOWNLOAD,
-			true,
-			false
-		)
 		return
-	download_button.text = ""
 	var is_downloaded := downloads.has_download(track.id)
-	MusicAppIconsType.apply_icon_button(
-		download_button,
-		MusicAppIconsType.CHECKED if is_downloaded else MusicAppIconsType.DOWNLOAD
-	)
+	if download_ring != null:
+		download_ring.show_icon(MusicAppIconsType.CHECKED if is_downloaded else MusicAppIconsType.DOWNLOAD)
 	download_button.tooltip_text = (
 		"已下载，再次点击删除" if is_downloaded else "下载到本地，之后不再联网"
 	)
@@ -920,4 +923,7 @@ func _on_playback_finished(_event: MusicAppPlaybackFinishedEvent) -> void:
 	refresh()
 
 func _on_playback_progress_changed(_event: MusicAppPlaybackProgressChangedEvent) -> void:
+	refresh()
+
+func _on_playback_queue_changed(_event: MusicAppPlaybackQueueChangedEvent) -> void:
 	refresh()
