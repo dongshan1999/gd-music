@@ -3,6 +3,8 @@ extends RefCounted
 
 const DEFAULT_TIMEOUT_SEC := 15.0
 var last_error := ""
+## Android 原生通道的在途请求：request_id -> {done, body, headers}
+var _android_pending: Dictionary = {}
 
 func get_json(
 	url: String,
@@ -68,6 +70,13 @@ func request(
 	body: String = "",
 	timeout_sec: float = DEFAULT_TIMEOUT_SEC
 ) -> Dictionary:
+	# Android 上引擎的 HTTPRequest 经常连 request_completed 都不回调，而后面
+	# 的 curl 兜底又只支持桌面平台。这里直接改走系统网络栈，失败再回落原路径。
+	if OS.get_name() == "Android" and method == HTTPClient.METHOD_GET:
+		var native := await _request_via_android(url, headers, timeout_sec)
+		if not native.is_empty():
+			return native
+
 	var tree = Engine.get_main_loop() as SceneTree
 	if tree == null or tree.root == null:
 		return {"ok": false, "error": "SceneTree is not available for HTTP requests."}
@@ -214,6 +223,90 @@ func _request_via_curl(
 		"body": body_text.to_utf8_buffer(),
 		"via": "curl",
 	}
+
+## Android：把请求交给 GDMusicBackgroundAudio 插件，在系统网络栈里发出。
+## 返回空字典表示原生通道不可用，调用方回落引擎路径。
+func _request_via_android(url: String, headers: Dictionary, timeout_sec: float) -> Dictionary:
+	var tree = Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return {}
+	var plugin = Engine.get_singleton("GDMusicBackgroundAudio")
+	if plugin == null or not plugin.has_method("has_java_method"):
+		return {}
+	if not plugin.has_java_method("httpGetWithHeaders"):
+		return {}
+	if not plugin.is_connected("media_control", _on_media_control):
+		plugin.connect("media_control", _on_media_control)
+
+	var request_id := "gdmusic-http-%d" % Time.get_ticks_usec()
+	_android_pending[request_id] = {"done": false, "body": "", "error": ""}
+	plugin.httpGetWithHeaders(url, request_id, JSON.stringify(headers))
+
+	var deadline := Time.get_ticks_msec() + int((timeout_sec + 2.0) * 1000.0)
+	while Time.get_ticks_msec() < deadline:
+		var snapshot: Dictionary = _android_pending.get(request_id, {})
+		if snapshot.is_empty() or bool(snapshot.get("done", false)):
+			break
+		var tick: SceneTreeTimer = tree.create_timer(0.05)
+		await tick.timeout
+
+	var finished: Dictionary = _android_pending.get(request_id, {})
+	_android_pending.erase(request_id)
+	if finished.is_empty() or not bool(finished.get("done", false)):
+		last_error = "HTTP request timed out."
+		return {}
+	var native_error := str(finished.get("error", ""))
+	if not native_error.is_empty():
+		last_error = "Native HTTP failed: %s" % native_error
+		return {}
+	var body_text := str(finished.get("body", ""))
+	if body_text.is_empty():
+		last_error = "Empty HTTP response."
+		return {}
+	return {
+		"ok": true,
+		"response_code": 200,
+		"url": url,
+		"headers": PackedStringArray(),
+		"body": body_text.to_utf8_buffer(),
+		"via": "android",
+	}
+
+
+func _on_media_control(action: String) -> void:
+	if action == null:
+		return
+	if action.begins_with("http_error:"):
+		var error_rest := action.substr("http_error:".length())
+		var error_split := error_rest.find(":")
+		if error_split < 0:
+			return
+		var error_id := error_rest.substr(0, error_split)
+		var pending_error: Dictionary = _android_pending.get(error_id, {})
+		if pending_error.is_empty():
+			return
+		pending_error["done"] = true
+		pending_error["error"] = error_rest.substr(error_split + 1)
+		_android_pending[error_id] = pending_error
+		return
+	if not action.begins_with("http_result:"):
+		return
+	var rest := action.substr("http_result:".length())
+	var first := rest.find(":")
+	if first < 0:
+		return
+	var request_id := rest.substr(0, first)
+	var pending: Dictionary = _android_pending.get(request_id, {})
+	if pending.is_empty():
+		return
+	var payload := rest.substr(first + 1)
+	# 协议为 <b64_body>:<b64_headers>；响应头对 JSON API 没有用处，直接丢弃。
+	var second := payload.find(":")
+	var body_segment := payload if second < 0 else payload.substr(0, second)
+	pending["done"] = true
+	pending["body"] = Marshalls.base64_to_utf8(body_segment)
+	_android_pending[request_id] = pending
+
 
 func _build_url(base_url: String, query: Dictionary) -> String:
 	if query.is_empty():

@@ -27,13 +27,13 @@ const SUPPORTED_METHODS := [
 	"getTopListDetail",
 ]
 const DEFAULT_HEADERS := {
-	"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.90 Safari/537.36 Edg/89.0.774.63",
+	"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 	"accept": "*/*",
 	"accept-encoding": "gzip",
 	"accept-language": "zh-CN,zh;q=0.9,en;q=0.8,en-GB;q=0.7,en-US;q=0.6",
 }
 const SEARCH_HEADERS := {
-	"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/89.0.4389.90 Safari/537.36 Edg/89.0.774.63",
+	"user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 	"accept": "application/json, text/plain, */*",
 	"accept-encoding": "gzip",
 	"origin": "https://search.bilibili.com",
@@ -45,6 +45,10 @@ const SEARCH_HEADERS := {
 }
 const MOBILE_SAFARI_USER_AGENT := "Mozilla/5.0 (iPhone; CPU iPhone OS 13_2_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/13.0.3 Mobile/15E148 Safari/604.1 Edg/114.0.0.0"
 const PAGE_SIZE := 50
+## 请求结果的本地缓存目录：B 站对匿名请求有频率风控，能复用本地结果就不要重复打。
+const CACHE_DIR := "user://cache/bilibili"
+## 同一组搜索条件在此时长内直接复用，避免反复触发风控。
+const SEARCH_CACHE_TTL_SEC := 6 * 3600
 const MIXIN_KEY_TABLE := [
 	46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
 	27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
@@ -430,6 +434,17 @@ func _is_collection_result(raw_item: Dictionary, mapped_item: Dictionary) -> boo
 	if count_pattern.compile("(?:[0-9０-９一二三四五六七八九十百千]+)\\s*首") == OK and count_pattern.search(title) != null:
 		evidence += 4
 		reason = "title-count"
+	# 「【200P】」「共100P」这类写法同样表示多 P 合集；但「【1080P】」多半只是分辨率标记。
+	var part_pattern := RegEx.new()
+	if part_pattern.compile("【\\s*([0-9]{1,4})\\s*[Pp]\\s*】|共\\s*([0-9]{1,4})\\s*[Pp]") == OK:
+		var part_match := part_pattern.search(title)
+		if part_match != null:
+			var part_count := part_match.get_string(1)
+			if part_count.is_empty():
+				part_count = part_match.get_string(2)
+			if not _is_resolution_marker(part_count):
+				evidence += 4
+				reason = "title-count-p"
 	for marker in ["合集", "选集", "歌单", "串烧", "全辑", "多首"]:
 		if tag_text.contains(marker):
 			# 单个 tag 不足以判定合集：258 秒单曲也常带「歌单」标签。
@@ -447,6 +462,12 @@ func _is_collection_result(raw_item: Dictionary, mapped_item: Dictionary) -> boo
 	if exclusion and evidence < 8:
 		evidence -= 4
 	return evidence >= 4
+
+## 「【1080P】」「【2160P】」这类是分辨率标记，不能当成分 P 数。
+const RESOLUTION_MARKERS := ["240", "360", "480", "540", "720", "1080", "1440", "2160", "4320"]
+
+func _is_resolution_marker(value: String) -> bool:
+	return value in RESOLUTION_MARKERS
 
 func _search_artist(query: String, page: int) -> Dictionary:
 	var result_data = await _search_base(query, page, "bili_user")
@@ -472,6 +493,11 @@ func _search_artist(query: String, page: int) -> Dictionary:
 	}
 
 func _search_base(query: String, page: int, search_type: String) -> Variant:
+	# 同一组条件在 TTL 内直接复用，减少对 B 站的重复请求。
+	var cache_key := "search_%s" % ("%s|%d|%s" % [query, page, search_type]).md5_text()
+	var cached = _read_cache(cache_key, SEARCH_CACHE_TTL_SEC)
+	if cached is Dictionary and not (cached as Dictionary).is_empty():
+		return cached
 	await _ensure_cookie()
 	var headers = SEARCH_HEADERS.duplicate(true)
 	headers["cookie"] = _build_cookie_header()
@@ -511,6 +537,8 @@ func _search_base(query: String, page: int, search_type: String) -> Variant:
 			# 风控命中时 B 站仍返回 code 0，但 data 里只有 v_voucher 而没有结果。
 			last_error = "Bilibili 触发了风控验证，请稍后重试或切换网络。"
 			return {}
+		if not payload.is_empty():
+			_write_cache(cache_key, payload)
 		return payload
 	return {}
 
@@ -538,16 +566,24 @@ func _get_favorite_list(media_id: String) -> Array:
 	return result
 
 func _get_cid(bvid: String, aid: Variant) -> Variant:
+	# 分 P 与合集结构一天内不会变，缓存一天，避免用户反复点同一条视频时重复请求。
+	var cache_key := "view_%s" % (bvid if not bvid.is_empty() else str(aid))
+	var cached = _read_cache(cache_key, 86400)
+	if cached is Dictionary and not (cached as Dictionary).is_empty():
+		return cached
 	var params = {}
 	if not bvid.is_empty():
 		params["bvid"] = bvid
 	elif aid != null:
 		params["aid"] = int(aid)
-	return await _request_api(
+	var data = await _request_api(
 		"https://api.bilibili.com/x/web-interface/view",
 		params,
 		DEFAULT_HEADERS
 	)
+	if data is Dictionary and int((data as Dictionary).get("code", -1)) == 0:
+		_write_cache(cache_key, data)
+	return data
 
 ## 注入用户 cookie（浏览器登录态或扫码登录结果）。传空串等于恢复匿名模式。
 func set_user_cookie(cookie_header: String) -> void:
@@ -556,7 +592,7 @@ func set_user_cookie(cookie_header: String) -> void:
 		normalized = normalized.substr(7).strip_edges()
 	user_cookie_header = normalized
 	_user_cookie = _parse_cookie_header(normalized)
-	# 设备指纹缓存可能属于上一个身份，清掉让下次重新获取。
+	# 匿名 cookie 里的字段属于上一个身份，清掉内存态；设备指纹（buvid）与登录态无关，磁盘缓存保留。
 	_cookie = {}
 	_wbi_img = ""
 	_wbi_sub = ""
@@ -605,6 +641,41 @@ func _parse_cookie_header(cookie_header: String) -> Dictionary:
 		parsed[entry.substr(0, separator).strip_edges()] = entry.substr(separator + 1).strip_edges()
 	return parsed
 
+func _cache_path(name: String) -> String:
+	return "%s/%s.json" % [CACHE_DIR, name]
+
+## 读取带时间戳的缓存；ttl_sec <= 0 表示永不过期。返回 null 表示未命中。
+func _read_cache(name: String, ttl_sec: int) -> Variant:
+	var path := _cache_path(name)
+	if not FileAccess.file_exists(path):
+		return null
+	var file = FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return null
+	var text := file.get_as_text()
+	file.close()
+	var parsed = JSON.parse_string(text)
+	if parsed is not Dictionary:
+		return null
+	var entry: Dictionary = parsed
+	if ttl_sec > 0:
+		var saved_at := int(entry.get("saved_at", 0))
+		if saved_at <= 0 or int(Time.get_unix_time_from_system()) - saved_at > ttl_sec:
+			return null
+	return entry.get("value", null)
+
+func _write_cache(name: String, value: Variant) -> void:
+	if DirAccess.make_dir_recursive_absolute(CACHE_DIR) != OK:
+		return
+	var file = FileAccess.open(_cache_path(name), FileAccess.WRITE)
+	if file == null:
+		return
+	file.store_string(JSON.stringify({
+		"saved_at": int(Time.get_unix_time_from_system()),
+		"value": value,
+	}))
+	file.close()
+
 func _has_user_buvid() -> bool:
 	return not str(_user_cookie.get("buvid3", "")).strip_edges().is_empty()
 
@@ -613,6 +684,11 @@ func _ensure_cookie() -> void:
 	if not user_cookie_header.is_empty() and (_has_user_buvid() or not _cookie.is_empty()):
 		return
 	if not _cookie.is_empty():
+		return
+	# 设备指纹长期有效：优先复用本地缓存，避免每次启动都打一次 spi。
+	var cached = _read_cache("buvid", 0)
+	if cached is Dictionary and not (cached as Dictionary).is_empty():
+		_cookie = cached
 		return
 	var data = await _request_api(
 		"https://api.bilibili.com/x/frontend/finger/spi",
@@ -625,6 +701,8 @@ func _ensure_cookie() -> void:
 		_cookie = cookie_data if cookie_data is Dictionary else {}
 	else:
 		_cookie = {}
+	if not _cookie.is_empty():
+		_write_cache("buvid", _cookie)
 
 func _build_cookie_header() -> String:
 	if user_cookie_header.is_empty():
@@ -704,6 +782,19 @@ func _get_wbi_keys() -> Dictionary:
 	if not _wbi_img.is_empty() and not _wbi_sub.is_empty() and _wbi_sync_date == today:
 		return {"img": _wbi_img, "sub": _wbi_sub}
 
+	# 签名 key 每天轮换：当天的本地缓存拿来即用，重启后不必再打一次 nav。
+	var cached = _read_cache("wbi", 0)
+	if cached is Dictionary:
+		var cached_dict: Dictionary = cached
+		if str(cached_dict.get("date", "")) == today:
+			var cached_img := str(cached_dict.get("img", ""))
+			var cached_sub := str(cached_dict.get("sub", ""))
+			if not cached_img.is_empty() and not cached_sub.is_empty():
+				_wbi_img = cached_img
+				_wbi_sub = cached_sub
+				_wbi_sync_date = today
+				return {"img": _wbi_img, "sub": _wbi_sub}
+
 	# The anonymous nav response may use code -101 but still contains WBI keys.
 	var data = await _http.get_json("https://api.bilibili.com/x/web-interface/nav", {}, DEFAULT_HEADERS)
 	if not (data is Dictionary) or not (data.get("data") is Dictionary):
@@ -715,6 +806,7 @@ func _get_wbi_keys() -> Dictionary:
 	_wbi_img = _basename_without_ext(img_url)
 	_wbi_sub = _basename_without_ext(sub_url)
 	_wbi_sync_date = today
+	_write_cache("wbi", {"date": today, "img": _wbi_img, "sub": _wbi_sub})
 	return {"img": _wbi_img, "sub": _wbi_sub}
 
 func _get_rid(params: Dictionary) -> String:
