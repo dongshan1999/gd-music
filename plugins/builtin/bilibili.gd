@@ -49,6 +49,8 @@ const PAGE_SIZE := 50
 const CACHE_DIR := "user://cache/bilibili"
 ## 同一组搜索条件在此时长内直接复用，避免反复触发风控。
 const SEARCH_CACHE_TTL_SEC := 6 * 3600
+## 缓存文件数量上限：超过后按修改时间裁掉最旧的，避免长期使用后无限增长。
+const CACHE_MAX_FILES := 400
 const MIXIN_KEY_TABLE := [
 	46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
 	27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13,
@@ -661,6 +663,8 @@ func _read_cache(name: String, ttl_sec: int) -> Variant:
 	if ttl_sec > 0:
 		var saved_at := int(entry.get("saved_at", 0))
 		if saved_at <= 0 or int(Time.get_unix_time_from_system()) - saved_at > ttl_sec:
+			# 过期即删：否则搜过多少个词就会留下多少个永不回收的 JSON。
+			DirAccess.remove_absolute(path)
 			return null
 	return entry.get("value", null)
 
@@ -675,6 +679,32 @@ func _write_cache(name: String, value: Variant) -> void:
 		"value": value,
 	}))
 	file.close()
+	_prune_cache()
+
+## 缓存目录按修改时间做一次 LRU 修剪：搜索 key 带 query 的 md5，
+## 每搜一个新词就会多一个文件，不修剪的话会无限增长。
+func _prune_cache() -> void:
+	var dir := DirAccess.open(CACHE_DIR)
+	if dir == null:
+		return
+	var entries: Array = []
+	dir.list_dir_begin()
+	var file_name := dir.get_next()
+	while file_name != "":
+		if not dir.current_is_dir() and file_name.ends_with(".json"):
+			var full_path := "%s/%s" % [CACHE_DIR, file_name]
+			entries.append({
+				"path": full_path,
+				"mtime": FileAccess.get_modified_time(full_path),
+			})
+		file_name = dir.get_next()
+	dir.list_dir_end()
+	if entries.size() <= CACHE_MAX_FILES:
+		return
+	entries.sort_custom(func(a, b): return int(a["mtime"]) < int(b["mtime"]))
+	for index in entries.size() - CACHE_MAX_FILES:
+		DirAccess.remove_absolute(str(entries[index]["path"]))
+
 
 func _has_user_buvid() -> bool:
 	return not str(_user_cookie.get("buvid3", "")).strip_edges().is_empty()

@@ -71,7 +71,9 @@ func request(
 	timeout_sec: float = DEFAULT_TIMEOUT_SEC
 ) -> Dictionary:
 	# Android 上引擎的 HTTPRequest 经常连 request_completed 都不回调，而后面
-	# 的 curl 兜底又只支持桌面平台。这里直接改走系统网络栈，失败再回落原路径。
+	# 的 curl 兜底又只支持桌面平台。这里直接改走系统网络栈。
+	# 注意：原生通道「不可用」才返回空字典去回落引擎路径；已经发出并失败的
+	# 请求返回带 ok:false 的结果，否则超时会被叠加成 timeout + timeout + 3s。
 	if OS.get_name() == "Android" and method == HTTPClient.METHOD_GET:
 		var native := await _request_via_android(url, headers, timeout_sec)
 		if not native.is_empty():
@@ -254,21 +256,34 @@ func _request_via_android(url: String, headers: Dictionary, timeout_sec: float) 
 	_android_pending.erase(request_id)
 	if finished.is_empty() or not bool(finished.get("done", false)):
 		last_error = "HTTP request timed out."
-		return {}
+		return _android_failure(url, last_error)
 	var native_error := str(finished.get("error", ""))
 	if not native_error.is_empty():
 		last_error = "Native HTTP failed: %s" % native_error
-		return {}
+		return _android_failure(url, last_error)
 	var body_text := str(finished.get("body", ""))
 	if body_text.is_empty():
 		last_error = "Empty HTTP response."
-		return {}
+		return _android_failure(url, last_error)
+	var status := int(finished.get("status", 200))
 	return {
-		"ok": true,
-		"response_code": 200,
+		"ok": status >= 200 and status < 300,
+		"response_code": status,
 		"url": url,
 		"headers": PackedStringArray(),
 		"body": body_text.to_utf8_buffer(),
+		"via": "android",
+	}
+
+
+## 原生请求已经发出、但失败/超时：给一个非空结果，让调用方不要再回落引擎路径。
+func _android_failure(url: String, message: String) -> Dictionary:
+	return {
+		"ok": false,
+		"error": message,
+		"url": url,
+		"headers": PackedStringArray(),
+		"body": PackedByteArray(),
 		"via": "android",
 	}
 
@@ -300,10 +315,18 @@ func _on_media_control(action: String) -> void:
 	if pending.is_empty():
 		return
 	var payload := rest.substr(first + 1)
-	# 协议为 <b64_body>:<b64_headers>；响应头对 JSON API 没有用处，直接丢弃。
+	# 新协议：<status>:<b64_body>:<b64_headers>；旧 AAR 是 <b64_body>:<b64_headers>。
+	# 用「第一段是否纯数字」区分，避免必须同步升级二进制才能跑。
+	var status := 200
+	var status_split := payload.find(":")
+	if status_split > 0 and payload.substr(0, status_split).is_valid_int():
+		status = int(payload.substr(0, status_split))
+		payload = payload.substr(status_split + 1)
+	# 响应头对 JSON API 没有用处，直接丢弃。
 	var second := payload.find(":")
 	var body_segment := payload if second < 0 else payload.substr(0, second)
 	pending["done"] = true
+	pending["status"] = status
 	pending["body"] = Marshalls.base64_to_utf8(body_segment)
 	_android_pending[request_id] = pending
 

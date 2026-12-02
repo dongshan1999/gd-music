@@ -68,6 +68,8 @@ public final class GDMusicBackgroundService extends Service {
     private static final String WAKE_LOCK_TAG = "gd-music:BackgroundPlayback";
     /** 播放中定期刷新 PlaybackState 的时刻，避免系统外推漂移后进度条跳动。 */
     private static final long PLAYBACK_STATE_REFRESH_MS = 1000L;
+    /** 暂停期间状态不会自己变化，把轮询降到 5s，避免锁屏后每秒唤醒打 socket。 */
+    private static final long PAUSED_STATE_REFRESH_MS = 5000L;
 
     private PowerManager.WakeLock wakeLock;
     private AudioManager audioManager;
@@ -108,7 +110,10 @@ public final class GDMusicBackgroundService extends Service {
             if (!paused) {
                 updateNotification();
             }
-            progressHandler.postDelayed(this, PLAYBACK_STATE_REFRESH_MS);
+            progressHandler.postDelayed(
+                    this,
+                    paused ? PAUSED_STATE_REFRESH_MS : PLAYBACK_STATE_REFRESH_MS
+            );
         }
     };
 
@@ -446,7 +451,10 @@ public final class GDMusicBackgroundService extends Service {
             public void onStop() {
                 dispatchMediaIntent(ACTION_MEDIA_STOP);
             }
-        });
+        // 回调必须挂在 progressHandler 上：onSeekTo 会走 dispatchMediaControl
+        // 直接做一次最长 800ms 的 socket 往返，落在主线程会触发 ANR。
+        // progressHandler 与进度轮询共用同一个后台线程，正好串行化。
+        }, progressHandler);
     }
 
     private void dispatchMediaIntent(String action) {

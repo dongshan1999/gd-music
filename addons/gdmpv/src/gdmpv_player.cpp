@@ -385,20 +385,48 @@ Error GDMPVPlayer::load_file(const String &p_url, const Dictionary &p_headers) {
 		return ERR_UNCONFIGURED;
 	}
 
-	// 注意：http-header-fields 是逗号分隔的 "Name: value" 列表
-	if (p_headers.size() > 0) {
-		String header_line;
-		Array keys = p_headers.keys();
-		for (int i = 0; i < keys.size(); i++) {
-			if (i > 0) {
-				header_line += ",";
-			}
-			header_line += String(keys[i]) + ": " + String(p_headers[keys[i]]);
+	// http-header-fields 是 mpv 的 string list 选项：逗号是分隔符，值里的逗号
+	// 必须用反斜杠转义。user-agent 更特殊——Chrome UA 自带
+	// "(KHTML, like Gecko)" 逗号，而 mpv 本来就有独立的 user-agent 选项，
+	// 不走 list 解析，所以 UA 单独设置；其余 header 才进 http-header-fields。
+	// 不拆的话 UA 会被切成两行（后半段没有冒号），部分 CDN（腾讯云 estgcos）
+	// 会直接返回 403。
+	String user_agent;
+	String header_line;
+	Array keys = p_headers.keys();
+	for (int i = 0; i < keys.size(); i++) {
+		const String name = String(keys[i]);
+		const String value = String(p_headers[keys[i]]);
+		if (name.to_lower() == "user-agent") {
+			user_agent = value;
+			continue;
 		}
+		if (!header_line.is_empty()) {
+			header_line += ",";
+		}
+		header_line += name;
+		header_line += String(": ");
+		header_line += value.replace(",", "\\,");
+	}
+
+	{
+		CharString ua_utf8 = user_agent.utf8();
+		const int rc = mpv_set_property_string(ctx, "user-agent", ua_utf8.get_data());
+		if (rc < 0) {
+			UtilityFunctions::print("[gdmpv] 设置 user-agent 失败 rc=", rc);
+		}
+	}
+	if (!header_line.is_empty()) {
 		CharString header_utf8 = header_line.utf8();
-		mpv_set_property_string(ctx, "http-header-fields", header_utf8.get_data());
+		const int rc = mpv_set_property_string(ctx, "http-header-fields", header_utf8.get_data());
+		if (rc < 0) {
+			UtilityFunctions::print("[gdmpv] 设置 http-header-fields 失败 rc=", rc);
+		}
 	} else {
-		mpv_set_property_string(ctx, "http-header-fields", "");
+		const int rc = mpv_set_property_string(ctx, "http-header-fields", "");
+		if (rc < 0) {
+			UtilityFunctions::print("[gdmpv] 清空 http-header-fields 失败 rc=", rc);
+		}
 	}
 
 	{

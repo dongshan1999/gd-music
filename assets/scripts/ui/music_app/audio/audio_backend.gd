@@ -104,6 +104,10 @@ func clear_playlist() -> void:
 func set_playlist_mode(_mode: int) -> void:
 	pass
 
+## 跳到后端列表里的指定位置（0 基）。返回 OK 表示已下发。
+func play_playlist_index(_index: int) -> int:
+	return ERR_UNAVAILABLE
+
 ## 后端列表里的当前游标，-1 表示没有列表。
 func get_playlist_position() -> int:
 	return -1

@@ -177,6 +177,14 @@ func set_playlist_mode(mode: int) -> void:
 		_player.set_playlist_mode(mode)
 
 
+func play_playlist_index(index: int) -> int:
+	if index < 0 or not supports_playlist():
+		return ERR_UNAVAILABLE
+	if not _player.has_method("play_playlist_index"):
+		return ERR_UNAVAILABLE
+	return int(_player.play_playlist_index(index))
+
+
 func get_playlist_position() -> int:
 	if not supports_playlist():
 		return -1

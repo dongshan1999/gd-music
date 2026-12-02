@@ -399,7 +399,11 @@ public final class GDMusicBackgroundAudioPlugin extends GodotPlugin {
                             Base64.NO_WRAP);
                     connection.disconnect();
                     String encoded = Base64.encodeToString(buffer.toByteArray(), Base64.NO_WRAP);
-                    resultAction = "http_result:" + requestId + ":" + encoded + ":" + encodedHeaders;
+                    // 协议：http_result:<requestId>:<status>:<b64_body>:<b64_headers>。
+                    // status 必须回传：4xx/5xx 的 body 也可能是合法 JSON，只靠 body
+                    // 判断成功会让风控页被当成正常数据解析。
+                    resultAction = "http_result:" + requestId + ":" + status + ":"
+                            + encoded + ":" + encodedHeaders;
                 } catch (Exception error) {
                     resultAction = "http_error:" + requestId + ":" + error.getClass().getSimpleName();
                 }

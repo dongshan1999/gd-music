@@ -146,6 +146,17 @@ func _run() -> void:
 	await get_tree().process_frame
 	_check(_audio.is_playing(), "applied:play 只把状态同步为播放")
 
+	# 7.6) C++ 侧的 IPC stop 会顺手清空 mpv 列表（playlist_active=false）。
+	# 如果 GDScript 还留着「这首已加载」的指纹，下次 play 会走 resume 空列表 → 没声音。
+	_audio._on_background_media_control("applied:stop")
+	await get_tree().process_frame
+	_check(not _audio.is_playing(), "applied:stop 把状态同步为未播放")
+	_check(_audio._loaded_track_key == "", "applied:stop 清掉已加载指纹，避免 resume 空列表")
+	_check(
+		_audio._streaming_playlist_queue_indices.is_empty(),
+		"applied:stop 清掉列表映射表"
+	)
+
 	# 8) App 在后台连按几下时，deferred 刷新要合并成一次
 	_events.clear()
 	_audio._on_background_media_control("pause")
