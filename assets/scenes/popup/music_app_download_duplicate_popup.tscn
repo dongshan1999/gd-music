@@ -1,0 +1,112 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/popup/music_app_download_duplicate_popup.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/textures/arrow-left.svg" id="2_back"]
+
+[node name="MusicAppDownloadDuplicatePopup" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_script")
+presentation = 3
+transition_target = NodePath("Center")
+
+[node name="Overlay" type="ColorRect" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+color = Color(0, 0, 0, 0.58)
+mouse_filter = 1
+
+[node name="Center" type="CenterContainer" parent="."]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Panel" type="PanelContainer" parent="Center"]
+custom_minimum_size = Vector2(392, 0)
+layout_mode = 2
+theme_type_variation = "DialogPanel"
+
+[node name="Margin" type="MarginContainer" parent="Center/Panel"]
+layout_mode = 2
+theme_override_constants/margin_left = 22
+theme_override_constants/margin_top = 18
+theme_override_constants/margin_right = 22
+theme_override_constants/margin_bottom = 20
+
+[node name="VBox" type="VBoxContainer" parent="Center/Panel/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="HeaderRow" type="HBoxContainer" parent="Center/Panel/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DuplicateBackButton" type="Button" parent="Center/Panel/Margin/VBox/HeaderRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+focus_mode = 0
+icon = ExtResource("2_back")
+icon_max_width = 20
+flat = true
+
+[node name="HeaderSpacer" type="Control" parent="Center/Panel/Margin/VBox/HeaderRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="TitleLabel" type="Label" parent="Center/Panel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 18
+text = "已经下载过这首"
+
+[node name="MessageLabel" type="Label" parent="Center/Panel/Margin/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.62, 0.62, 0.66, 1)
+theme_override_font_sizes/font_size = 13
+text = "曲库里已经有一份同一首歌。"
+autowrap_mode = 3
+
+[node name="OptionsVBox" type="VBoxContainer" parent="Center/Panel/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="ReuseButton" type="Button" parent="Center/Panel/Margin/VBox/OptionsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_type_variation = "SegmentButton"
+text = "以后都用已下载的"
+
+[node name="ReuseHintLabel" type="Label" parent="Center/Panel/Margin/VBox/OptionsVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_font_sizes/font_size = 12
+text = "不再重复下载，之后播放这首歌都直接用这份文件。"
+autowrap_mode = 3
+
+[node name="DownloadNewButton" type="Button" parent="Center/Panel/Margin/VBox/OptionsVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_type_variation = "PrimaryButton"
+text = "再下载一份"
+
+[node name="DownloadNewHintLabel" type="Label" parent="Center/Panel/Margin/VBox/OptionsVBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_font_sizes/font_size = 12
+text = "为新来源单独存一份，占用额外空间。"
+autowrap_mode = 3

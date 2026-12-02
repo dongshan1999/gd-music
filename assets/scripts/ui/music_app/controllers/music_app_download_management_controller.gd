@@ -5,6 +5,17 @@ extends "res://assets/scripts/ui/music_app/controllers/music_app_controller_base
 
 var last_error := ""
 
+## 「以后都用已下载的」当前是否开启。
+func is_prefer_existing_download() -> bool:
+	var downloads = get_download_controller()
+	return downloads != null and downloads.prefer_existing_download()
+
+func set_prefer_existing_download(enabled: bool) -> void:
+	var downloads = get_download_controller()
+	if downloads == null:
+		return
+	downloads.set_prefer_existing_download(enabled)
+
 func get_downloads() -> Array[MusicDownloadRecordData]:
 	var downloads = get_download_controller()
 	if downloads == null:

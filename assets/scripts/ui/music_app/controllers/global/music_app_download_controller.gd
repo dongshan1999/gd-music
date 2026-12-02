@@ -120,7 +120,7 @@ func get_download_directory() -> String:
 # ---------------------------------------------------------------------------
 
 ## 下载一首曲目，等待结束后返回 `{ok, error, cached, record}`。
-func download_track(track: TrackData) -> Dictionary:
+func download_track(track: TrackData, allow_duplicate: bool = false) -> Dictionary:
 	if track == null:
 		return _failure("曲目为空，无法下载。")
 	var track_id := track.id.strip_edges()
@@ -129,6 +129,24 @@ func download_track(track: TrackData) -> Dictionary:
 	var existing := get_download_record(track_id)
 	if existing != null:
 		return {"ok": true, "error": "", "cached": true, "record": existing}
+	if not allow_duplicate:
+		var duplicate := find_duplicate_record(track)
+		if duplicate != null:
+			if prefer_existing_download():
+				return {
+					"ok": true,
+					"error": "",
+					"cached": true,
+					"reused": true,
+					"record": duplicate,
+				}
+			return {
+				"ok": false,
+				"error": "这首歌已经下载过了（%s）。" % _describe_record(duplicate),
+				"cached": false,
+				"duplicate": true,
+				"record": duplicate,
+			}
 	if track.plugin_id.is_empty():
 		return _failure("该曲目没有关联插件，无法下载。")
 	if is_downloading(track_id):
@@ -154,6 +172,70 @@ func download_track(track: TrackData) -> Dictionary:
 			return _failure("下载已中断。")
 		await tree.create_timer(0.1).timeout
 	return _failure("下载失败。")
+
+## 在已下载记录里找「同一首歌、不同来源」。找不到返回 null。
+## 判断依据是 TrackIdentity 的归一化键（歌手 + 歌名），所以 B 站换一个 BV 号、
+## 或者同一首歌从别的插件下载过，都能认出来。
+func find_duplicate_record(track: TrackData) -> MusicDownloadRecordData:
+	if track == null:
+		return null
+	var track_key := _identity_key_of_track(track)
+	if track_key.is_empty():
+		return null
+	var track_id := track.id.strip_edges()
+	for record in get_records():
+		if record == null or record.track_id == track_id:
+			continue
+		if TrackIdentity.build_key(record.title, record.artist) != track_key:
+			continue
+		## 记录对应的文件可能已经被手动删掉了，交给 get_download_record 统一校验。
+		var validated := get_download_record(record.track_id)
+		if validated != null:
+			return validated
+	return null
+
+## 玩家是否选择过「以后都用已下载的」，开启后遇到重复曲目不再询问。
+func prefer_existing_download() -> bool:
+	var app_state := get_app_state()
+	return app_state != null and bool(app_state.download_prefer_existing)
+
+func set_prefer_existing_download(enabled: bool) -> void:
+	var app_state := get_app_state()
+	if app_state == null:
+		return
+	app_state.download_prefer_existing = enabled
+	_save_state()
+
+## 播放时该用哪份本地文件：优先本曲自己的下载，偏好开启时回退到同一首歌的其它来源。
+func get_playable_record(track: TrackData) -> MusicDownloadRecordData:
+	if track == null:
+		return null
+	var record := get_download_record(track.id)
+	if record != null:
+		return record
+	if not prefer_existing_download():
+		return null
+	var duplicate := find_duplicate_record(track)
+	if duplicate == null:
+		return null
+	return get_download_record(duplicate.track_id)
+
+func _identity_key_of_track(track: TrackData) -> String:
+	var key := track.identity_key.strip_edges()
+	if not key.is_empty():
+		return key
+	return TrackIdentity.build_key(track.get_display_title(), track.get_display_artist())
+
+func _describe_record(record: MusicDownloadRecordData) -> String:
+	var name := record.title.strip_edges()
+	if name.is_empty():
+		name = record.path.get_file()
+	var artist := record.artist.strip_edges()
+	if not artist.is_empty():
+		name = "%s - %s" % [name, artist]
+	if not record.plugin_id.is_empty():
+		name = "%s，来源 %s" % [name, record.plugin_id]
+	return name
 
 ## 取消排队中/下载中的任务。
 func cancel_download(track_id: String) -> void:
@@ -358,8 +440,9 @@ func _build_record(track: TrackData, path: String, extension: String, byte_count
 	record.media_id = str(track.plugin_data.get("cid", "")) if track.plugin_data != null else ""
 	if record.media_id.is_empty():
 		record.media_id = str(track.plugin_data.get("id", "")) if track.plugin_data != null else ""
-	record.title = track.title
-	record.artist = track.artist
+	## 存档里记的是「拆好之后」的标题和歌手，判重键才能和 TrackData.identity_key 对齐。
+	record.title = track.get_display_title()
+	record.artist = track.get_display_artist()
 	record.path = path
 	record.format = extension
 	record.bytes = byte_count

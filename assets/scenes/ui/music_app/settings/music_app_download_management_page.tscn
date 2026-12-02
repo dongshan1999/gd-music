@@ -160,6 +160,52 @@ text = "占用空间"
 theme_override_colors/font_color = Color(0.643137, 0.647059, 0.678431, 1)
 theme_override_font_sizes/font_size = 12
 
+[node name="PreferencePanel" type="PanelContainer" parent="Margin/DownloadVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = "GroupedPanel"
+
+[node name="PreferenceMargin" type="MarginContainer" parent="Margin/DownloadVBox/PreferencePanel"]
+layout_mode = 2
+theme_override_constants/margin_left = 16
+theme_override_constants/margin_top = 10
+theme_override_constants/margin_right = 16
+theme_override_constants/margin_bottom = 10
+
+[node name="PreferenceVBox" type="VBoxContainer" parent="Margin/DownloadVBox/PreferencePanel/PreferenceMargin"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="PreferExistingButton" type="Button" parent="Margin/DownloadVBox/PreferencePanel/PreferenceMargin/PreferenceVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 40)
+layout_mode = 2
+text = "以后都用已下载的"
+alignment = 0
+theme_type_variation = "SettingsRow"
+theme_override_constants/h_separation = 14
+
+[node name="PreferExistingState" type="Label" parent="Margin/DownloadVBox/PreferencePanel/PreferenceMargin/PreferenceVBox/PreferExistingButton"]
+unique_name_in_owner = true
+layout_mode = 0
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -64.0
+offset_right = -12.0
+mouse_filter = 2
+text = "已关闭"
+vertical_alignment = 1
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.45, 0.45, 0.48, 1)
+
+[node name="PreferExistingHint" type="Label" parent="Margin/DownloadVBox/PreferencePanel/PreferenceMargin/PreferenceVBox"]
+layout_mode = 2
+text = "开启后，同一首歌已经有下载时不再重复下载，直接播放已下载的文件。"
+theme_override_colors/font_color = Color(0.55, 0.55, 0.6, 1)
+theme_override_font_sizes/font_size = 12
+autowrap_mode = 3
+
 [node name="SectionRow" type="HBoxContainer" parent="Margin/DownloadVBox"]
 unique_name_in_owner = true
 layout_mode = 2

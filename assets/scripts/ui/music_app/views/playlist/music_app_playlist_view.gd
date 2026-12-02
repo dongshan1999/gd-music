@@ -1,6 +1,7 @@
 class_name MusicAppPlaylistView
 extends "res://assets/scripts/ui/music_app/music_app_page.gd"
 const TrackTargetPanelScript := preload("res://assets/scripts/ui/music_app/views/common/music_app_track_target_panel.gd")
+const TrackEditControllerScript := preload("res://assets/scripts/ui/music_app/controllers/music_app_track_edit_controller.gd")
 
 const MusicAppScriptPathsType := preload("res://assets/scripts/constants/music_app_script_paths.gd")
 const MusicAppIconsType := preload("res://assets/scripts/constants/music_app_icons.gd")
@@ -23,6 +24,9 @@ var _collection_saved := false
 var _song_render_generation := 0
 var _target_panel
 var _add_selected_button: Button
+var _rename_selected_button: Button
+var _pending_rename_tracks: Array = []
+var _edit_controller
 
 @onready var playlist_back_button: Button = %PlaylistBackButton
 @onready var playlist_search_button: Button = %PlaylistSearchButton
@@ -41,6 +45,7 @@ var _add_selected_button: Button
 @onready var playlist_more_menu_panel: Panel = %PlaylistMoreMenuPanel
 @onready var sort_mode_button: Button = %SortModeButton
 @onready var delete_mode_button: Button = %DeleteModeButton
+@onready var rename_all_button: Button = %RenameAllButton
 @onready var save_collection_button: Button = get_node_or_null("%SaveCollectionButton") as Button
 @onready var song_list: VBoxContainer = $Margin/PlaylistVBox/PlaylistScroll/SongList
 @onready var song_bottom_space: Control = $Margin/PlaylistVBox/PlaylistScroll/SongList/SongBottomSpace
@@ -50,6 +55,7 @@ var song_rows: Array[MusicAppPlaylistSongRow] = []
 func setup(controller: MusicAppShowcaseController) -> void:
 	_controller = controller
 	_playlist_controller = MusicAppPlaylistController.new(controller)
+	_edit_controller = TrackEditControllerScript.new(controller)
 	_collection_saved = false
 	bind()
 	refresh()
@@ -67,6 +73,7 @@ func bind() -> void:
 	playlist_more_menu_scrim.pressed.connect(_hide_more_menu)
 	sort_mode_button.pressed.connect(_enter_sort_mode)
 	delete_mode_button.pressed.connect(_enter_delete_mode)
+	rename_all_button.pressed.connect(_on_rename_all_pressed)
 	if save_collection_button != null:
 		save_collection_button.pressed.connect(_save_collection)
 	_setup_batch_actions()
@@ -247,6 +254,12 @@ func _setup_batch_actions() -> void:
 	_add_selected_button.pressed.connect(_on_add_selected_pressed)
 	playlist_actions_row.add_child(_add_selected_button)
 
+	_rename_selected_button = Button.new()
+	_rename_selected_button.text = "改标题"
+	_rename_selected_button.visible = false
+	_rename_selected_button.pressed.connect(_on_rename_selected_pressed)
+	playlist_actions_row.add_child(_rename_selected_button)
+
 	_target_panel = TrackTargetPanelScript.new()
 	add_child(_target_panel)
 	_target_panel.setup(_playlist_controller)
@@ -277,6 +290,85 @@ func _enter_select_mode() -> void:
 		_playlist_controller.show_toast("这个歌单里还没有可选择的歌曲。")
 		return
 	_set_management_mode(MODE_SELECT)
+
+func _on_rename_selected_pressed() -> void:
+	if _management_mode != MODE_SELECT:
+		return
+	var track_ids := _get_selected_track_ids()
+	if track_ids.is_empty():
+		_playlist_controller.show_toast("请先选择要改标题的歌曲。")
+		return
+	var tracks: Array = []
+	for track_id in track_ids:
+		var track = _playlist_controller.get_track_by_id(str(track_id))
+		if track != null:
+			tracks.append(track)
+	if tracks.is_empty():
+		return
+	_open_rule_picker(tracks)
+
+func _on_rename_all_pressed() -> void:
+	_hide_more_menu()
+	if _visible_track_ids.is_empty():
+		_playlist_controller.show_toast("这个歌单里还没有歌曲。")
+		return
+	var tracks: Array = []
+	for track_id in _visible_track_ids:
+		var track = _playlist_controller.get_track_by_id(str(track_id))
+		if track != null:
+			tracks.append(track)
+	if tracks.is_empty():
+		_playlist_controller.show_toast("这个歌单里的歌曲已不在曲库中。")
+		return
+	_open_rule_picker(tracks)
+
+## 整理标题前先让玩家选规则，不替玩家猜「哪边是歌手」。
+func _open_rule_picker(tracks: Array) -> void:
+	if tracks.is_empty():
+		return
+	var rules: Array = _edit_controller.get_parse_rules()
+	if rules.is_empty():
+		_playlist_controller.show_toast("还没有可用规则。到「设置 - 标题解析规则」里添加。")
+		return
+	_pending_rename_tracks = tracks
+	var sample := ""
+	var first_track = tracks[0]
+	if first_track != null:
+		sample = str(first_track.title)
+	var popup: Node = _playlist_controller.show_popup(MusicAppPopupIds.RULE_PICKER)
+	if popup == null or not (popup is MusicAppRulePickerPopup):
+		_pending_rename_tracks = []
+		return
+	(popup as MusicAppRulePickerPopup).open_for(rules, sample, Callable(self, "_on_rule_picked_for_rename"))
+
+func _on_rule_picked_for_rename(rule: TitleParseRule) -> void:
+	var tracks := _pending_rename_tracks
+	_pending_rename_tracks = []
+	if tracks.is_empty() or rule == null:
+		return
+	var result: Dictionary = _edit_controller.apply_rule_to_tracks(tracks, rule)
+	_playlist_controller.show_toast(_rename_result_text(result))
+	if int(result.get("matched", 0)) > 0:
+		if _management_mode == MODE_SELECT:
+			_set_management_mode(MODE_NORMAL)
+		refresh()
+
+func _rename_result_text(result: Dictionary) -> String:
+	if not bool(result.get("ok", false)):
+		return str(result.get("error", "改名失败，请检查规则。"))
+	var matched := int(result.get("matched", 0))
+	var skipped := int(result.get("skipped", 0))
+	var changed := 0
+	for detail in result.get("details", []):
+		if bool(detail.get("changed", false)):
+			changed += 1
+	if matched <= 0:
+		return "没有标题命中这条规则。换一条规则，或到「设置 - 标题解析规则」里按你的标题写法新增。"
+	if changed <= 0:
+		return "命中 %d 首，但歌名和歌手本来就和规则一致。" % matched
+	if skipped > 0:
+		return "已改 %d 首，%d 首没匹配到规则。" % [changed, skipped]
+	return "已改 %d 首。" % changed
 
 func _on_add_selected_pressed() -> void:
 	if _management_mode != MODE_SELECT:
@@ -331,6 +423,8 @@ func _update_action_buttons() -> void:
 	delete_selected_button.visible = _management_mode == MODE_DELETE or _management_mode == MODE_SELECT
 	if _add_selected_button != null:
 		_add_selected_button.visible = _management_mode == MODE_SELECT
+	if _rename_selected_button != null:
+		_rename_selected_button.visible = _management_mode == MODE_SELECT
 	play_all_icon_rect.visible = _management_mode == MODE_NORMAL
 	if _management_mode == MODE_SORT:
 		play_all_label.text = "完成排序"
@@ -345,6 +439,9 @@ func _update_action_buttons() -> void:
 		if _add_selected_button != null:
 			var select_count := _selected_slots.size()
 			_add_selected_button.text = "加入..." if select_count == 0 else "加入 %d 首..." % select_count
+		if _rename_selected_button != null:
+			var rename_count := _selected_slots.size()
+			_rename_selected_button.text = "改标题" if rename_count == 0 else "改标题 %d 首" % rename_count
 	else:
 		play_all_label.text = tr("music_app.playlist.play_all")
 		delete_selected_button.text = "删除选择"

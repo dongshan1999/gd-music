@@ -7,6 +7,9 @@ func open_plugin_management() -> void:
 func open_download_management() -> void:
 	show_popup(MusicAppPopupIds.DOWNLOAD_MANAGEMENT)
 
+func open_title_rules() -> void:
+	show_popup(MusicAppPopupIds.TITLE_RULES)
+
 func show_basic_settings_placeholder() -> void:
 	show_toast("基础设置暂未接入。")
 

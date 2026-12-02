@@ -1,0 +1,280 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://assets/scripts/ui/music_app/views/settings/music_app_title_rules_view.gd" id="1_script"]
+[ext_resource type="Texture2D" path="res://assets/textures/arrow-left.svg" id="2_back"]
+[ext_resource type="Script" path="res://assets/scripts/ui/music_app/music_app_scroll.gd" id="3_scroll"]
+
+[node name="MusicAppTitleRulesPage" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_script")
+
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.055, 0.055, 0.065, 1)
+
+[node name="Margin" type="MarginContainer" parent="."]
+layout_mode = 0
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_constants/margin_left = 20
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 20
+theme_override_constants/margin_bottom = 24
+
+[node name="RootVBox" type="VBoxContainer" parent="Margin"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_constants/separation = 14
+
+[node name="TopRow" type="HBoxContainer" parent="Margin/RootVBox"]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="TitleRulesBackButton" type="Button" parent="Margin/RootVBox/TopRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(44, 44)
+layout_mode = 2
+icon = ExtResource("2_back")
+theme_type_variation = "NavigationButton"
+flat = false
+theme_override_constants/icon_max_width = 22
+expand_icon = true
+mouse_default_cursor_shape = 2
+icon_alignment = 1
+vertical_icon_alignment = 1
+size_flags_vertical = 4
+
+[node name="TitleLabel" type="Label" parent="Margin/RootVBox/TopRow"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 28
+text = "标题解析规则"
+vertical_alignment = 1
+
+[node name="TopSpacer" type="Control" parent="Margin/RootVBox/TopRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Scroll" type="ScrollContainer" parent="Margin/RootVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+vertical_scroll_mode = 2
+follow_focus = true
+
+[node name="ScrollInteraction" type="Node" parent="Margin/RootVBox/Scroll"]
+script = ExtResource("3_scroll")
+scroll_container_path = NodePath("..")
+
+[node name="ContentVBox" type="VBoxContainer" parent="Margin/RootVBox/Scroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 24
+
+[node name="IntroLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.6, 0.6, 0.64, 1)
+text = "规则就是纯正则：命名捕获组 artist / title 分别写进歌手和歌名。整理标题时由你挑一条来用，程序不猜方向。需要别的写法就新增一条。"
+autowrap_mode = 3
+
+[node name="RulesSection" type="VBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="RulesHeader" type="HBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox/RulesSection"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="RulesSectionLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/RulesSection/RulesHeader"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "规则"
+theme_override_colors/font_color = Color(0.6, 0.6, 0.64, 1)
+
+[node name="RulesHeaderSpacer" type="Control" parent="Margin/RootVBox/Scroll/ContentVBox/RulesSection/RulesHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="RestoreDefaultRulesButton" type="Button" parent="Margin/RootVBox/Scroll/ContentVBox/RulesSection/RulesHeader"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+text = "恢复默认"
+
+[node name="AddRuleButton" type="Button" parent="Margin/RootVBox/Scroll/ContentVBox/RulesSection/RulesHeader"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 32)
+layout_mode = 2
+text = "新增规则"
+
+[node name="RulesList" type="VBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox/RulesSection"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="EditorSection" type="PanelContainer" parent="Margin/RootVBox/Scroll/ContentVBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+theme_type_variation = "GroupedPanel"
+
+[node name="EditorMargin" type="MarginContainer" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection"]
+layout_mode = 2
+theme_override_constants/margin_left = 14
+theme_override_constants/margin_top = 14
+theme_override_constants/margin_right = 14
+theme_override_constants/margin_bottom = 14
+
+[node name="EditorVBox" type="VBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="EditorTitleLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 16
+text = "编辑规则"
+
+[node name="EditorNameInput" type="LineEdit" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "规则名称"
+
+[node name="EditorRegexLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.6, 0.6, 0.64, 1)
+text = "正则（用命名捕获组，例如 (?<title>...)）"
+
+[node name="EditorRegexInput" type="TextEdit" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 76)
+layout_mode = 2
+placeholder_text = "^(?<artist>{{ARTISTS}})\\s*[-—–]\\s*(?<title>.+)$"
+wrap_mode = 1
+
+[node name="EditorCleanLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.6, 0.6, 0.64, 1)
+text = "清洗正则（一行一条，匹配到的部分先删掉再匹配）"
+
+[node name="EditorCleanInput" type="TextEdit" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+placeholder_text = "^\\s*\\d{1,3}\\s*[.、．]\\s*"
+wrap_mode = 1
+
+[node name="EditorMapLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.6, 0.6, 0.64, 1)
+text = "字段映射（JSON：捕获组名 -> 字段，字段可选 title / artist / subtitle）"
+
+[node name="EditorMapInput" type="TextEdit" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+placeholder_text = "{\"artist\": \"artist\", \"title\": \"title\"}"
+wrap_mode = 1
+
+[node name="EditorOptionsRow" type="HBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="EditorEnabledCheck" type="CheckBox" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox/EditorOptionsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+button_pressed = true
+text = "启用"
+
+[node name="EditorOptionsSpacer" type="Control" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox/EditorOptionsRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="EditorPriorityLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox/EditorOptionsRow"]
+layout_mode = 2
+text = "优先级"
+
+[node name="EditorPrioritySpin" type="SpinBox" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox/EditorOptionsRow"]
+unique_name_in_owner = true
+layout_mode = 2
+max_value = 100.0
+value = 50.0
+
+[node name="EditorHintLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.95, 0.55, 0.45, 1)
+autowrap_mode = 3
+
+[node name="EditorButtons" type="HBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="EditorCancelButton" type="Button" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox/EditorButtons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "取消"
+
+[node name="EditorSaveButton" type="Button" parent="Margin/RootVBox/Scroll/ContentVBox/EditorSection/EditorMargin/EditorVBox/EditorButtons"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+size_flags_horizontal = 3
+text = "保存规则"
+
+[node name="TestSection" type="VBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TestSectionLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/TestSection"]
+layout_mode = 2
+theme_override_font_sizes/font_size = 13
+text = "测试"
+theme_override_colors/font_color = Color(0.6, 0.6, 0.64, 1)
+
+[node name="TestRow" type="HBoxContainer" parent="Margin/RootVBox/Scroll/ContentVBox/TestSection"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="TestInput" type="LineEdit" parent="Margin/RootVBox/Scroll/ContentVBox/TestSection/TestRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+placeholder_text = "粘贴一个标题试试"
+
+[node name="TestButton" type="Button" parent="Margin/RootVBox/Scroll/ContentVBox/TestSection/TestRow"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(64, 0)
+layout_mode = 2
+text = "解析"
+
+[node name="TestResultLabel" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/TestSection"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.7, 0.7, 0.74, 1)
+autowrap_mode = 3
+
+[node name="BottomSpace" type="Control" parent="Margin/RootVBox/Scroll/ContentVBox"]
+custom_minimum_size = Vector2(0, 12)
+layout_mode = 2

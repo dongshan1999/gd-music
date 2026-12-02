@@ -308,7 +308,13 @@ func _on_download_pressed() -> void:
 	var track: TrackData = _player_controller.get_current_track()
 	if track == null or track.plugin_id.is_empty():
 		return
-	if downloads.has_download(track.id):
+	var playable: MusicDownloadRecordData = downloads.get_playable_record(track)
+	if playable != null:
+		## 跨源复用：文件挂在另一首曲目的下载记录上，这里不给删，
+		## 否则点两下就把别的歌的本地文件删掉了。
+		if playable.track_id != track.id:
+			_player_controller.show_toast("这首歌复用了另一首曲目的下载，请到「下载列表」里删除")
+			return
 		var now_msec := Time.get_ticks_msec()
 		var armed := (
 			_download_delete_armed_track_id == track.id
@@ -316,7 +322,7 @@ func _on_download_pressed() -> void:
 		)
 		if armed:
 			_download_delete_armed_track_id = ""
-			var removed: Dictionary = downloads.remove_download(track.id)
+			var removed: Dictionary = downloads.remove_download(playable.track_id)
 			if bool(removed.get("ok", false)):
 				_player_controller.show_toast("已删除下载，之后将重新联网播放")
 				_player_controller.request_audio_sync()
@@ -328,9 +334,64 @@ func _on_download_pressed() -> void:
 		_download_delete_armed_msec = now_msec
 		_player_controller.show_toast("已下载，再点一次删除")
 		return
-	var result: Dictionary = await downloads.download_track(track)
+	var duplicate: MusicDownloadRecordData = downloads.find_duplicate_record(track)
+	if duplicate != null:
+		if downloads.prefer_existing_download():
+			## 玩家之前选过「以后都用已下载的」，这里不再打扰，直接用已有文件。
+			_player_controller.show_toast("已有一份下载，直接用本地文件播放")
+			_player_controller.request_audio_sync()
+			refresh()
+			return
+		_confirm_duplicate_download(track, duplicate)
+		return
+	await _start_download(track, false)
+
+## 同一首歌已经以另一个来源下载过时，让玩家自己决定复用还是再来一份。
+func _confirm_duplicate_download(track: TrackData, duplicate: MusicDownloadRecordData) -> void:
+	var record_name := duplicate.title.strip_edges()
+	if record_name.is_empty():
+		record_name = duplicate.path.get_file()
+	var artist_name := duplicate.artist.strip_edges()
+	if not artist_name.is_empty():
+		record_name = "%s - %s" % [record_name, artist_name]
+	var popup: Node = _player_controller.show_popup(MusicAppPopupIds.DOWNLOAD_DUPLICATE)
+	if popup is MusicAppDownloadDuplicatePopup:
+		(popup as MusicAppDownloadDuplicatePopup).open_for(
+			record_name,
+			duplicate.plugin_id,
+			func() -> void:
+				_reuse_downloaded(track),
+			func() -> void:
+				start_download_after_duplicate_confirmed(track)
+		)
+		return
+	_player_controller.show_toast("这首歌已经下载过了")
+
+## 「以后都用已下载的」：记下偏好，之后同一首歌不再重复下载，播放直接用那份文件。
+func _reuse_downloaded(track: TrackData) -> void:
+	var downloads := _get_download_controller()
+	if downloads == null:
+		return
+	downloads.set_prefer_existing_download(true)
+	_player_controller.show_toast("已改用下载好的文件，之后不再重复下载")
+	_player_controller.request_audio_sync()
+	refresh()
+
+func start_download_after_duplicate_confirmed(track: TrackData) -> void:
+	await _start_download(track, true)
+
+func _start_download(track: TrackData, allow_duplicate: bool) -> void:
+	var downloads := _get_download_controller()
+	if downloads == null:
+		return
+	var result: Dictionary = await downloads.download_track(track, allow_duplicate)
 	if bool(result.get("ok", false)):
-		_player_controller.show_toast("下载完成，之后将直接本地播放")
+		if bool(result.get("reused", false)):
+			_player_controller.show_toast("已有下载，直接用本地文件播放")
+		elif bool(result.get("cached", false)):
+			_player_controller.show_toast("已下载过，直接本地播放")
+		else:
+			_player_controller.show_toast("下载完成，之后将直接本地播放")
 	else:
 		_player_controller.show_toast(str(result.get("error", "下载失败")))
 	refresh()
@@ -366,7 +427,7 @@ func _refresh_download_button(track: TrackData) -> void:
 				download_ring.show_indeterminate(MusicAppIconsType.DOWNLOAD)
 			download_button.tooltip_text = "正在下载…"
 		return
-	var is_downloaded := downloads.has_download(track.id)
+	var is_downloaded := downloads.get_playable_record(track) != null
 	if download_ring != null:
 		download_ring.show_icon(MusicAppIconsType.CHECKED if is_downloaded else MusicAppIconsType.DOWNLOAD)
 	download_button.tooltip_text = (

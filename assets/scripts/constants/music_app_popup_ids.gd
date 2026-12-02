@@ -17,6 +17,9 @@ const DOWNLOAD_MANAGEMENT := &"music_app.download_management"
 const TRACK_EDIT := &"music_app.track_edit"
 const BILIBILI_LOGIN := &"music_app.bilibili_login"
 const HISTORY := &"music_app.history"
+const TITLE_RULES := &"music_app.title_rules"
+const RULE_PICKER := &"music_app.rule_picker"
+const DOWNLOAD_DUPLICATE := &"music_app.download_duplicate"
 
 static var _registered := false
 
@@ -38,3 +41,6 @@ static func register_all() -> void:
 	DX_PopupRegistry.register(TRACK_EDIT, preload("res://assets/scenes/popup/music_app_track_edit_popup.tscn"))
 	DX_PopupRegistry.register(BILIBILI_LOGIN, preload("res://assets/scenes/popup/music_app_bilibili_login_popup.tscn"))
 	DX_PopupRegistry.register(HISTORY, preload("res://assets/scenes/ui/music_app/history/music_app_history_page.tscn"))
+	DX_PopupRegistry.register(TITLE_RULES, preload("res://assets/scenes/ui/music_app/settings/music_app_title_rules_page.tscn"))
+	DX_PopupRegistry.register(RULE_PICKER, preload("res://assets/scenes/popup/music_app_rule_picker_popup.tscn"))
+	DX_PopupRegistry.register(DOWNLOAD_DUPLICATE, preload("res://assets/scenes/popup/music_app_download_duplicate_popup.tscn"))

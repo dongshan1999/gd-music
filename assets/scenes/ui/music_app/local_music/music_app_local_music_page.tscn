@@ -274,6 +274,20 @@ alignment = 0
 script = ExtResource("999_localize_comp")
 tr_key = "music_app.local.menu.scan"
 
+[node name="RenameAllButton" type="Button" parent="LocalMusicMenuPanel/Margin/MenuVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 36)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.968627, 0.968627, 0.972549, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_local_menu_button")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_local_menu_button_pressed")
+theme_override_styles/hover = SubResource("StyleBoxFlat_local_menu_button_hover")
+theme_override_styles/disabled = SubResource("StyleBoxFlat_local_menu_button")
+text = "整理标题"
+flat = false
+alignment = 0
+
 [node name="ScrollInteraction" type="Node" parent="Margin/LocalMusicVBox/LocalMusicScroll"]
 script = ExtResource("90_scroll")
 scroll_container_path = NodePath("..")

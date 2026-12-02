@@ -49,6 +49,7 @@
 | 13 | 设置页 | [设置页](2026-10-27_设置页.md) | `assets/scripts/ui/music_app/views/settings/music_app_settings_view.gd` |
 | 14 | 下载与离线播放 | [下载与离线播放](2026-10-27_下载与离线播放.md) | `assets/scripts/ui/music_app/controllers/global/music_app_download_controller.gd` |
 | 15 | 曲目信息编辑 | [曲目信息编辑](2026-10-27_曲目信息编辑.md) | `assets/scripts/popup/music_app_track_edit_popup.gd` |
+| 32 | 标题解析与整理 | [标题解析与整理](2026-12-02_标题解析与整理.md) | `assets/scripts/save/music/title_parse_rule.gd`、`track_title_parser.gd`、`track_identity.gd` |
 | 16 | 播放历史 | [播放历史](2026-11-02_播放历史.md) | `assets/scripts/ui/music_app/views/history/`、`controllers/global/music_app_history_state_controller.gd` |
 
 ### 2.2 播放内核与数据
@@ -113,6 +114,8 @@
 | Popup / Page | 应用的所有页面都是弹窗（`DX_PopupView` 子类），由 `DX_PopupRegistry` 注册 |
 | 插件宿主 | `MusicAppPluginController`，负责发现、加载、调用 `plugins/` 下的音源插件 |
 | TrackData | 曲目模型，插件曲目靠 `plugin_id` + `plugin_data` 定位 |
+| TitleParseRule | 玩家写的标题解析规则：一条纯正则 + 清洗正则 + 捕获组到字段的映射，程序不猜方向 |
+| identity_key | `TrackData` 上的判重键，由整理后的「歌手\|歌名」归一化而来，下载前用它认同一首歌 |
 | AudioBackend | 播放后端抽象，屏蔽 `AudioStreamPlayer` 与 libmpv 的差异 |
 | DX | 项目内置运行时框架（`dx/`），提供存档、文件、弹窗、调试等管理器 |
 | SAF | Android Storage Access Framework，`saf-tree://` 虚拟路径的来源 |
@@ -123,11 +126,12 @@
 
 | 位置 | 实际状态 | 详见 |
 | --- | --- | --- |
-| 本地音乐 | 内置扫描页已接入「本地音乐 → 扫描」（`MusicAppPopupIds.LOCAL_SCAN`），系统目录选择器仍可用 | [本地扫描导入](2026-10-27_本地扫描导入.md) |
+| 本地音乐 | 内置扫描页已接入「本地音乐 → 扫描」（`MusicAppPopupIds.LOCAL_SCAN`），系统目录选择器仍可用；「更多 → 整理标题」可按正则规则批量改名 | [本地扫描导入](2026-10-27_本地扫描导入.md)、[标题解析与整理](2026-12-02_标题解析与整理.md) |
 | 本地音乐 | 无文件夹/专辑分组、无「播放全部/随机播放」按钮；扫描不读音频标签（`duration` 固定 180）、无进度与取消 | [本地音乐](2026-10-27_本地音乐.md) |
-| 播放队列 | 无「加入队列」入口（`append_tracks_to_queue()` 无调用方，搜索点行是置顶插入）；不支持拖拽排序 | [播放队列](2026-10-27_播放队列.md) |
+| 播放队列 | 已支持「加入队列」（歌单、插件浏览器的批量操作会调用 `append_tracks_to_queue()`，追加到队尾）；不支持拖拽排序 | [播放队列](2026-10-27_播放队列.md) |
 | 歌单 | 封面是图标而非首曲封面；无重命名、无「添加曲目」、无歌单内搜索（仅占位提示） | [歌单管理](2026-10-27_歌单管理.md) |
-| 曲目编辑 | 只改标题/艺术家，不写回音频标签与封面；弹窗打开后切歌，保存会落到「保存时刻」的当前曲目 | [曲目信息编辑](2026-10-27_曲目信息编辑.md) |
+| 曲目编辑 | 只改标题/艺术家，不写回音频标签与封面；弹窗打开后切歌，保存会落到「保存时刻」的当前曲目；支持「按规则解析标题」一键拆分 | [曲目信息编辑](2026-10-27_曲目信息编辑.md) |
+| 标题解析 | 方向完全由玩家选的正则决定，程序不猜；没有「全曲库一键整理」入口（`apply_rules_to_all_tracks()` 已实现但无 UI 调用方）；判重只看标题+歌手，翻唱/Live 同标题歌手会被判成同一首 | [标题解析与整理](2026-12-02_标题解析与整理.md) |
 | 首页 | 4 张功能卡中「推荐歌单」「榜单」2 张仍为占位卡 | [首页](2026-10-27_首页.md) |
 | 播放历史 | 只能整体清空，不能删单条；「播放最多」只按总次数排序，不支持近 7/30 天时间窗 | [播放历史](2026-11-02_播放历史.md) |
 | 播放器页 | 无分享、无评论入口；「下载」按钮只对插件曲目出现 | [播放器页](2026-10-27_播放器页.md) |

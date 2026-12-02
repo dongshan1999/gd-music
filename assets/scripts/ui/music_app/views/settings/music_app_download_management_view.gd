@@ -19,6 +19,8 @@ var _visible_track_ids: Array[String] = []
 @onready var hero_card: PanelContainer = %HeroCard
 @onready var count_label: Label = %CountLabel
 @onready var size_label: Label = %SizeLabel
+@onready var prefer_existing_button: Button = %PreferExistingButton
+@onready var prefer_existing_state: Label = %PreferExistingState
 @onready var section_row: HBoxContainer = %SectionRow
 @onready var list: VBoxContainer = %DownloadList
 @onready var empty_state: VBoxContainer = %DownloadEmpty
@@ -37,6 +39,7 @@ func bind() -> void:
 	back_button.pressed.connect(close_popup)
 	open_folder_button.pressed.connect(_on_open_folder_pressed)
 	empty_action_button.pressed.connect(_on_empty_action_pressed)
+	prefer_existing_button.pressed.connect(_on_prefer_existing_pressed)
 
 func on_popup_shown() -> void:
 	refresh()
@@ -57,6 +60,7 @@ func refresh() -> void:
 		count_label.text = str(records.size())
 	if size_label != null and _management_controller != null:
 		size_label.text = _management_controller.get_total_size_text()
+	_refresh_prefer_existing()
 	if hero_card != null:
 		hero_card.visible = has_records
 	if section_row != null:
@@ -94,6 +98,26 @@ func _sync_rows(records: Array[MusicDownloadRecordData]) -> void:
 		row.configure(record)
 		list.move_child(row, index)
 		index += 1
+
+func _refresh_prefer_existing() -> void:
+	if prefer_existing_button == null or prefer_existing_state == null or _management_controller == null:
+		return
+	var enabled: bool = _management_controller.is_prefer_existing_download()
+	prefer_existing_state.text = "已开启" if enabled else "已关闭"
+	prefer_existing_state.add_theme_color_override(
+		"font_color",
+		Color(0.95, 0.35, 0.42, 1) if enabled else Color(0.45, 0.45, 0.48, 1)
+	)
+
+func _on_prefer_existing_pressed() -> void:
+	if _management_controller == null:
+		return
+	var next: bool = not _management_controller.is_prefer_existing_download()
+	_management_controller.set_prefer_existing_download(next)
+	_refresh_prefer_existing()
+	_management_controller.show_toast(
+		"已开启：重复曲目直接用下载好的文件" if next else "已关闭：重复曲目会先问你"
+	)
 
 func _on_open_folder_pressed() -> void:
 	if _management_controller != null:

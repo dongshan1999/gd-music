@@ -5,6 +5,10 @@ var disabled_plugin_ids: Array[String] = []
 var android_tree_plugins: Array[Dictionary] = []
 # 插件登录态 cookie：plugin_id -> "k=v; k=v"。属于账号凭据，只落本地存档，不打日志。
 var plugin_cookies: Dictionary = {}
+# 标题解析规则，玩家自己写的纯正则。空数组表示「还没配置过」，由控制器回退到默认规则。
+var title_parse_rules: Array[Dictionary] = []
+# 区分「从未配置」和「用户主动清空规则」：首次访问后置 true。
+var title_parse_rules_ready: bool = false
 
 func normalize() -> void:
 	var normalized_disabled_plugin_ids: Array[String] = []
@@ -50,3 +54,13 @@ func normalize() -> void:
 				continue
 			normalized_plugin_cookies[cookie_plugin_id] = cookie_header
 	plugin_cookies = normalized_plugin_cookies
+
+	## 规则数组先交给 TitleParseRule 统一校验（非法正则、未知字段都在那边丢弃）。
+	## 注意用 is_structurally_valid 而不是 is_usable：停用的规则要留在存档里。
+	var normalized_rules: Array[Dictionary] = []
+	for rule in TitleParseRule.from_dict_list(title_parse_rules):
+		if not rule.is_structurally_valid():
+			continue
+		normalized_rules.append(rule.to_dict())
+	title_parse_rules = normalized_rules
+

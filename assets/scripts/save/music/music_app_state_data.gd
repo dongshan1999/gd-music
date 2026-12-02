@@ -27,6 +27,9 @@ var plugin_search_history: Array[String] = []
 var local_music_folders: Array[String] = []
 ## 已下载音乐索引；与 tracks 解耦，曲目被移除后下载文件仍保留。
 var downloads: Array[MusicDownloadRecordData] = []
+
+## 遇到同一首歌已经下载过时，默认直接复用已下载文件，不再重复下载。
+var download_prefer_existing: bool = false
 ## 播放历史统计；与 tracks 解耦，按 track_id 聚合播放次数与最近播放时间。
 ## 进入存档时按「最近播放」降序排列，读档后无需再排一次。
 var play_history: Array[MusicPlayHistoryData] = []

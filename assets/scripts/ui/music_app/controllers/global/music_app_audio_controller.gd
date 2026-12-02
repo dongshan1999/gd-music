@@ -245,6 +245,16 @@ func _sync_state_after_external_command(action: String) -> void:
 		"stop":
 			if is_playing():
 				set_is_playing(false)
+			# mpv 侧的 IPC stop 会清空自己的播放列表，所以这里必须同步丢弃
+			# 「已加载曲目」与「列表接管」状态。否则 has_stream() 仍为真，
+			# 下次点播放会走「同一首已加载」分支只 resume 一个空列表，
+			# 表现为点了没声音，必须手动切一首才恢复。
+			# 不再对播放器下 stop，也不再去停 Java 服务：mpv 侧的 IPC stop
+			# 已经清空了自己的列表，而 Java 侧在 ACTION_MEDIA_STOP 分支里
+			# 已经 stopForeground + stopSelf，再下发一次会重复拉服务。
+			_streaming_playlist_prefetch_token += 1
+			_streaming_playlist_queue_indices.clear()
+			_loaded_track_key = ""
 	_schedule_remote_ui_refresh()
 
 ## 请求一次「App 外部入口触发」的界面刷新。
@@ -398,7 +408,7 @@ func _apply_immediate_load() -> void:
 	else:
 		var downloads = _get_base_controller().get_download_controller()
 		if downloads != null:
-			var record = downloads.get_download_record(track.id)
+			var record = downloads.get_playable_record(track)
 			if record != null and not record.path.is_empty():
 				url = record.path
 	if url.is_empty():
@@ -584,6 +594,10 @@ func stop_audio_playback(clear_stream: bool) -> void:
 		_stop_background_audio_service()
 		return
 	player.stop()
+	# mpv 的播放列表是独立于 GDScript 的另一份状态：只清映射表不清列表的话，
+	# 下一次常规加载会在旧列表尾部追加，而映射表从 0 重新开始 → 游标整体错位。
+	if player.has_method("clear_playlist"):
+		player.clear_playlist()
 	_set_player_paused(player, false)
 	_stop_background_audio_service()
 	if clear_stream:
@@ -684,7 +698,7 @@ func _resolve_stream_for_track(track: TrackData, sync_request_id: int):
 	# 已下载的插件曲目优先读本地文件，避免再次请求 playurl 与 CDN。
 	var downloads = _get_base_controller().get_download_controller()
 	if downloads != null:
-		var download_record = downloads.get_download_record(track.id)
+		var download_record = downloads.get_playable_record(track)
 		if download_record != null and not download_record.path.is_empty():
 			var downloaded_stream = await _load_local_stream(download_record.path)
 			if sync_request_id != _audio_sync_request_id:
@@ -912,8 +926,10 @@ func _get_track_playback_key(track: TrackData) -> String:
 	if not track.file_path.is_empty():
 		return "file:%s" % track.file_path
 	var downloads = _get_base_controller().get_download_controller()
-	if downloads != null and downloads.has_download(track.id):
-		return "download:%s" % track.id
+	if downloads != null:
+		var playable = downloads.get_playable_record(track)
+		if playable != null:
+			return "download:%s" % playable.track_id
 	if not track.plugin_id.is_empty():
 		return track.id
 	return "title:%s:%s" % [track.title, track.artist]
@@ -1063,6 +1079,9 @@ func _sync_streaming_playback(
 
 ## 当前是否处于「mpv 自管播放列表」的接管状态。
 ## 三个条件缺一不可：后端支持列表、列表已被 mpv 激活、映射表里有不止一首。
+## 「不止一首」是刻意的：只有一首时引流回常规加载，让 REPEAT_ONE / 队列循环
+## 由 GDScript 决定；此时 mpv 的空列表由 stop_audio_playback() 负责清掉，
+## 否则预取窗口期（size 从 1 涨到 2 之前）按 next 会把列表和映射表拖偏。
 func _is_streaming_playlist_active(player: Variant) -> bool:
 	if not _is_streaming_backend(player):
 		return false
@@ -1277,8 +1296,11 @@ func _push_background_playlist_entries() -> void:
 		return
 	var track_ids: Array = playback_controller.get_playback_track_ids()
 	var base_controller = _get_base_controller()
-	var titles: Array[String] = []
-	var artists: Array[String] = []
+	# Java 侧签名是 String[]，这里必须用 PackedStringArray 才能被 Java 桥
+	# 正确转换成 Java 数组；传 Array[String] 会转换失败，表现为通知栏标题
+	# 永远停在第一首（方法调用本身不报错，最难排查）。
+	var titles := PackedStringArray()
+	var artists := PackedStringArray()
 	for queue_index in _streaming_playlist_queue_indices:
 		var track: TrackData = null
 		if queue_index >= 0 and queue_index < track_ids.size():

@@ -5,6 +5,7 @@
 [ext_resource type="Texture2D" uid="uid://dtuf7rfi24j0h" path="res://assets/textures/code-bracket-square.svg" id="4_plugin"]
 [ext_resource type="Texture2D" uid="uid://byhuy6i3y04d" path="res://assets/textures/language.svg" id="6_language"]
 [ext_resource type="Texture2D" path="res://assets/textures/arrow-down-tray.svg" id="7_download"]
+[ext_resource type="Texture2D" path="res://assets/textures/pencil-square.svg" id="8_pencil"]
 [ext_resource type="Script" uid="uid://dyd6xpjhv4j0k" path="res://dx/runtime/scripts/component/scroll/scroll_interaction_comp.gd" id="14_scroll_interaction"]
 
 [node name="SettingsPage" type="Control" unique_id=1130362248]
@@ -169,6 +170,31 @@ expand_icon = true
 theme_override_constants/h_separation = 14
 
 [node name="Disclosure" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/SettingsSection/Group/Rows/LanguageSettingsButton"]
+layout_mode = 0
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -30.0
+offset_right = -12.0
+mouse_filter = 2
+text = "›"
+vertical_alignment = 1
+theme_override_font_sizes/font_size = 24
+theme_override_colors/font_color = Color(0.45, 0.45, 0.48, 1)
+
+[node name="TitleRulesButton" type="Button" parent="Margin/RootVBox/Scroll/ContentVBox/SettingsSection/Group/Rows"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 56)
+layout_mode = 2
+text = "标题解析规则"
+icon = ExtResource("8_pencil")
+alignment = 0
+theme_type_variation = "SettingsRow"
+theme_override_constants/icon_max_width = 22
+expand_icon = true
+theme_override_constants/h_separation = 14
+
+[node name="Disclosure" type="Label" parent="Margin/RootVBox/Scroll/ContentVBox/SettingsSection/Group/Rows/TitleRulesButton"]
 layout_mode = 0
 anchor_left = 1.0
 anchor_right = 1.0

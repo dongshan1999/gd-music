@@ -1,6 +1,7 @@
 class_name MusicAppLocalMusicView
 extends "res://assets/scripts/ui/music_app/music_app_page.gd"
 
+const TrackEditControllerScript := preload("res://assets/scripts/ui/music_app/controllers/music_app_track_edit_controller.gd")
 const MusicAppScriptPathsType := preload("res://assets/scripts/constants/music_app_script_paths.gd")
 const LOCAL_MUSIC_ROW_SCENE := preload(MusicAppScriptPathsType.LOCAL_MUSIC_ROW)
 const DEBUG_TAG := "MusicLocalImport"
@@ -16,6 +17,8 @@ var _local_music_controller: MusicAppLocalMusicController
 var _is_bound := false
 var _visible_track_ids: Array[String] = []
 var _folder_chip_buttons: Array[Button] = []
+var _edit_controller
+var _pending_rename_tracks: Array = []
 
 @onready var local_music_back_button: Button = %LocalMusicBackButton
 @onready var local_music_title_label: Label = %LocalMusicTitleLabel
@@ -29,6 +32,7 @@ var _folder_chip_buttons: Array[Button] = []
 @onready var local_music_menu_scrim: Button = %LocalMusicMenuScrim
 @onready var local_music_menu_panel: Panel = %LocalMusicMenuPanel
 @onready var scan_music_button: Button = %ScanMusicButton
+@onready var rename_all_button: Button = %RenameAllButton
 
 var _rows: Array[MusicAppLocalMusicRow] = []
 var _first_slot := -1
@@ -39,6 +43,7 @@ var _downloaded_track_ids: Dictionary = {}
 func setup(controller: MusicAppShowcaseController) -> void:
 	_controller = controller
 	_local_music_controller = MusicAppLocalMusicController.new(controller)
+	_edit_controller = TrackEditControllerScript.new(controller)
 	bind()
 	refresh()
 
@@ -53,6 +58,7 @@ func bind() -> void:
 	local_music_more_button.pressed.connect(_toggle_menu)
 	local_music_menu_scrim.pressed.connect(_hide_menu)
 	scan_music_button.pressed.connect(_open_native_import)
+	rename_all_button.pressed.connect(_on_rename_all_pressed)
 	%ImportMusicButton.pressed.connect(_open_native_import)
 	%ImportMusicButton.text = tr("music_app.ui.import")
 	%DownloadManagementButton.pressed.connect(_open_download_management)
@@ -191,6 +197,61 @@ func _open_download_management() -> void:
 	_hide_menu()
 	_local_music_controller.open_download_management()
 
+
+## 整理标题：把当前看到的本地曲目交给玩家挑规则，再统一拆成「歌名 + 歌手」。
+func _on_rename_all_pressed() -> void:
+	_hide_menu()
+	if _visible_track_ids.is_empty():
+		_local_music_controller.show_toast("本地曲库里还没有歌曲。")
+		return
+	var tracks: Array = []
+	for track_id in _visible_track_ids:
+		var track = _local_music_controller.get_track(str(track_id))
+		if track != null:
+			tracks.append(track)
+	if tracks.is_empty():
+		_local_music_controller.show_toast("这些曲目已不在曲库中。")
+		return
+	var rules: Array = _edit_controller.get_parse_rules()
+	if rules.is_empty():
+		_local_music_controller.show_toast("还没有可用规则。到「设置 - 标题解析规则」里添加。")
+		return
+	_pending_rename_tracks = tracks
+	var sample: String = str(tracks[0].title)
+	var popup: Node = _local_music_controller.show_popup(MusicAppPopupIds.RULE_PICKER)
+	if popup == null or not (popup is MusicAppRulePickerPopup):
+		_pending_rename_tracks = []
+		return
+	(popup as MusicAppRulePickerPopup).open_for(
+		rules, sample, Callable(self, "_on_rule_picked_for_rename")
+	)
+
+func _on_rule_picked_for_rename(rule: TitleParseRule) -> void:
+	var tracks := _pending_rename_tracks
+	_pending_rename_tracks = []
+	if tracks.is_empty() or rule == null:
+		return
+	var result: Dictionary = _edit_controller.apply_rule_to_tracks(tracks, rule)
+	_local_music_controller.show_toast(_rename_result_text(result))
+	if int(result.get("matched", 0)) > 0:
+		refresh()
+
+func _rename_result_text(result: Dictionary) -> String:
+	if not bool(result.get("ok", false)):
+		return str(result.get("error", "改名失败，请检查规则。"))
+	var matched := int(result.get("matched", 0))
+	var skipped := int(result.get("skipped", 0))
+	if matched <= 0:
+		return "没有标题命中这条规则。换一条规则，或到「设置 - 标题解析规则」里按你的标题写法新增。"
+	var changed := 0
+	for detail in result.get("details", []):
+		if bool(detail.get("changed", false)):
+			changed += 1
+	if changed <= 0:
+		return "命中 %d 首，但歌名和歌手本来就和规则一致。" % matched
+	if skipped > 0:
+		return "已改 %d 首，%d 首没匹配到规则。" % [changed, skipped]
+	return "已改 %d 首。" % changed
 
 func _refresh_folder_chips() -> void:
 	for button in _folder_chip_buttons:

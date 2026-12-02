@@ -14,6 +14,7 @@ var _is_bound := false
 @onready var plugin_management_button: Button = %PluginManagementButton
 @onready var download_management_button: Button = %DownloadManagementButton
 @onready var language_settings_button: Button = %LanguageSettingsButton
+@onready var title_rules_button: Button = %TitleRulesButton
 @onready var version_label: Label = %VersionLabel
 @onready var volume_slider: HSlider = %VolumeSlider
 @onready var volume_value_label: Label = %VolumeValueLabel
@@ -33,6 +34,7 @@ func bind() -> void:
 	plugin_management_button.pressed.connect(_on_plugin_management_pressed)
 	download_management_button.pressed.connect(_on_download_management_pressed)
 	language_settings_button.pressed.connect(_on_language_settings_pressed)
+	title_rules_button.pressed.connect(_on_title_rules_pressed)
 	volume_slider.value_changed.connect(_on_volume_slider_changed)
 	$Margin/RootVBox/TopRow/TitleLabel.text = tr("music_app.ui.settings")
 
@@ -83,3 +85,6 @@ func _on_download_management_pressed() -> void:
 
 func _on_language_settings_pressed() -> void:
 	_settings_controller.show_language_settings_placeholder()
+
+func _on_title_rules_pressed() -> void:
+	_settings_controller.open_title_rules()

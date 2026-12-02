@@ -448,6 +448,19 @@ theme_override_styles/disabled = SubResource("StyleBoxFlat_playlist_menu_button"
 text = "删除"
 alignment = 0
 
+[node name="RenameAllButton" type="Button" parent="PlaylistMoreMenuPanel/Margin/MenuVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 38)
+layout_mode = 2
+theme_override_colors/font_color = Color(0.968627, 0.968627, 0.972549, 1)
+theme_override_font_sizes/font_size = 14
+theme_override_styles/normal = SubResource("StyleBoxFlat_playlist_menu_button")
+theme_override_styles/pressed = SubResource("StyleBoxFlat_playlist_menu_button_pressed")
+theme_override_styles/hover = SubResource("StyleBoxFlat_playlist_menu_button_hover")
+theme_override_styles/disabled = SubResource("StyleBoxFlat_playlist_menu_button")
+text = "整理标题"
+alignment = 0
+
 [node name="SaveCollectionButton" type="Button" parent="Margin/PlaylistVBox/PlaylistActionsRow"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(112, 44)
