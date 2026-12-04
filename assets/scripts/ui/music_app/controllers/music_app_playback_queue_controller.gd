@@ -41,28 +41,28 @@ func remove_queue_track(queue_index: int) -> bool:
 	var playback_controller = get_playback_controller()
 	return playback_controller.remove_track_from_queue(queue_index) if playback_controller != null else false
 
-## 将当前播放队列转换成供界面直接渲染的行数据。
-func get_queue_rows() -> Array[Dictionary]:
+## 取播放队列中指定位置的行数据；位置越界或曲目失效时返回空字典。
+## 虚拟滚动列表按视口逐行取用，避免每次刷新都构造整条队列的行数据。
+func get_queue_row(queue_index: int) -> Dictionary:
 	var playback_controller = get_playback_controller()
 	if playback_controller == null:
-		return []
+		return {}
 
 	var queue_track_ids: Array[String] = get_playback_track_ids_ref()
-	var current_queue_index := get_playback_queue_index()
-	var rows: Array[Dictionary] = []
+	if queue_index < 0 or queue_index >= queue_track_ids.size():
+		return {}
 
-	for queue_index in queue_track_ids.size():
-		var track: TrackData = get_track_by_id(queue_track_ids[queue_index])
-		if track == null:
-			continue
-		rows.append({
-			"queue_index": queue_index,
-			"title": _get_track_display_title(track),
-			"subtitle": _get_track_display_subtitle(track),
-			"source": _get_track_source(track),
-			"is_current": queue_index == current_queue_index,
-		})
-	return rows
+	var track: TrackData = get_track_by_id(queue_track_ids[queue_index])
+	if track == null:
+		return {}
+
+	return {
+		"queue_index": queue_index,
+		"title": _get_track_display_title(track),
+		"subtitle": _get_track_display_subtitle(track),
+		"source": _get_track_source(track),
+		"is_current": queue_index == get_playback_queue_index(),
+	}
 
 ## 生成播放队列行的标题文案。
 func _get_track_display_title(track: TrackData) -> String:

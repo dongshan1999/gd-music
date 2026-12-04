@@ -11,7 +11,14 @@ const MODE_NORMAL := MusicAppPlaylistSongRow.MODE_NORMAL
 const MODE_SORT := MusicAppPlaylistSongRow.MODE_SORT
 const MODE_DELETE := MusicAppPlaylistSongRow.MODE_DELETE
 const MODE_SELECT := MusicAppPlaylistSongRow.MODE_SELECT
-const SONG_ROWS_PER_FRAME := 6
+## 与 playlist_song_row.tscn 的 66 高 + SongList 原来的 6 间距保持一致。
+const ROW_HEIGHT := 66.0
+const ROW_GAP := 6.0
+const ROW_STRIDE := ROW_HEIGHT + ROW_GAP
+const OVERSCAN_ROWS := 4
+const LIST_BOTTOM_SPACE := 24.0
+## 排序模式要铺满全部行，但一次建几千行会把音频主循环饿死，所以按帧补齐。
+const SORT_ROWS_PER_FRAME := 80
 
 var _controller: MusicAppShowcaseController
 var _playlist_controller: MusicAppPlaylistController
@@ -21,7 +28,12 @@ var _selected_slots := {}
 var _visible_track_ids: Array[String] = []
 var _dragging_slot_index := -1
 var _collection_saved := false
-var _song_render_generation := 0
+var _row_pool_full := false
+var _row_data_dirty := true
+var _refreshing_rows := false
+var _row_slots := {}
+var _pending_full_slots: Array = []
+var _pending_full_cursor := 0
 var _target_panel
 var _add_selected_button: Button
 var _rename_selected_button: Button
@@ -47,8 +59,7 @@ var _edit_controller
 @onready var delete_mode_button: Button = %DeleteModeButton
 @onready var rename_all_button: Button = %RenameAllButton
 @onready var save_collection_button: Button = get_node_or_null("%SaveCollectionButton") as Button
-@onready var song_list: VBoxContainer = $Margin/PlaylistVBox/PlaylistScroll/SongList
-@onready var song_bottom_space: Control = $Margin/PlaylistVBox/PlaylistScroll/SongList/SongBottomSpace
+@onready var song_list: Control = $Margin/PlaylistVBox/PlaylistScroll/SongList
 
 var song_rows: Array[MusicAppPlaylistSongRow] = []
 
@@ -78,6 +89,14 @@ func bind() -> void:
 		save_collection_button.pressed.connect(_save_collection)
 	_setup_batch_actions()
 
+	# 虚拟滚动：只跟随滚动条与视口尺寸变化重排可见行。
+	var scroll_bar := playlist_scroll.get_v_scroll_bar()
+	if scroll_bar != null and not scroll_bar.value_changed.is_connected(_on_scroll_value_changed):
+		scroll_bar.value_changed.connect(_on_scroll_value_changed)
+	if not playlist_scroll.resized.is_connected(_on_scroll_resized):
+		playlist_scroll.resized.connect(_on_scroll_resized)
+	set_process(false)
+
 func refresh() -> void:
 	if _target_panel != null:
 		_target_panel.hide_panel()
@@ -89,15 +108,18 @@ func refresh() -> void:
 		playlist_hero_icon_rect.texture = MusicAppIconsType.HEART_FILLED
 		playlist_hero_title_label.text = tr("music_app.playlist.favorites_title")
 		playlist_hero_count_label.text = _playlist_controller.format_total_track_count(0)
-		_sync_song_rows(0)
+		_row_data_dirty = true
+		_refresh_visible_rows()
 		_sync_empty_state(false)
 		_set_management_mode(MODE_NORMAL)
 		return
 
 	var playlist: PlaylistData = _playlist_controller.get_selected_playlist()
 	_visible_track_ids = _playlist_controller.get_selected_playlist_track_ids()
+	_prune_selected_slots()
 
-	_sync_song_rows(_visible_track_ids.size())
+	_row_data_dirty = true
+	_refresh_visible_rows()
 	_sync_empty_state(not _visible_track_ids.is_empty())
 	if _visible_track_ids.is_empty():
 		_set_management_mode(MODE_NORMAL)
@@ -109,9 +131,6 @@ func refresh() -> void:
 		else MusicAppIconsType.MUSICAL_NOTE
 	)
 
-	_configure_song_rows()
-
-	_prune_selected_slots()
 	_update_action_buttons()
 	if save_collection_button != null:
 		var is_temporary_collection := playlist != null and playlist.mark == "__plugin_collection__"
@@ -162,49 +181,152 @@ func _sync_empty_state(has_tracks: bool) -> void:
 	playlist_empty_label.visible = not has_tracks
 	playlist_empty_label.text = "这个歌单里还没有歌曲"
 
-func _sync_song_rows(target_size: int) -> void:
-	while song_rows.size() > target_size:
-		var row: MusicAppPlaylistSongRow = song_rows.pop_back()
-		row.queue_free()
-
-	_song_render_generation += 1
-	var render_generation := _song_render_generation
-	if song_rows.size() < target_size:
-		call_deferred("_populate_song_rows_batched", render_generation)
-
-func _configure_song_rows() -> void:
-	var configured_count := mini(song_rows.size(), _visible_track_ids.size())
-	for index in configured_count:
-		_configure_song_row(index)
-
-func _configure_song_row(index: int) -> void:
-	if index < 0 or index >= song_rows.size() or index >= _visible_track_ids.size():
+## 歌单可能有几千首；普通模式只实例化视口内的行，排序模式才铺满全部行。
+func _refresh_visible_rows() -> void:
+	if _refreshing_rows:
 		return
-	var track_id: String = _visible_track_ids[index]
-	var track: TrackData = _playlist_controller.get_track(track_id)
-	song_rows[index].configure(index, track)
-	song_rows[index].set_management_mode(_management_mode, _is_slot_selected(index))
+	_refreshing_rows = true
+	if _visible_track_ids.is_empty():
+		_clear_row_pool()
+		song_list.custom_minimum_size = Vector2.ZERO
+		_refreshing_rows = false
+		return
 
-## 分帧创建歌单歌曲行，避免打开大歌单时阻塞音频主循环。
-func _populate_song_rows_batched(render_generation: int) -> void:
-	var next_index := song_rows.size()
-	while next_index < _visible_track_ids.size():
-		if render_generation != _song_render_generation:
-			return
-		var row := PLAYLIST_SONG_ROW_SCENE.instantiate() as MusicAppPlaylistSongRow
-		song_list.add_child(row)
-		song_list.move_child(row, song_bottom_space.get_index())
-		row.play_requested.connect(_select_song_from_playlist)
-		row.selection_toggled.connect(_toggle_slot_selection)
-		row.delete_requested.connect(_delete_single_slot)
-		row.sort_drag_started.connect(_begin_sort_drag)
-		row.sort_drag_moved.connect(_move_sort_drag)
-		row.sort_drag_ended.connect(_finish_sort_drag)
-		song_rows.append(row)
-		_configure_song_row(next_index)
-		next_index += 1
-		if next_index < _visible_track_ids.size() and next_index % SONG_ROWS_PER_FRAME == 0:
-			await get_tree().process_frame
+	var total := _visible_track_ids.size()
+	if _row_pool_full:
+		_queue_full_row_pool(total)
+	else:
+		_clear_pending_full_rows()
+		var viewport_height := maxf(playlist_scroll.size.y, ROW_STRIDE * 8.0)
+		var visible_count := int(ceil(viewport_height / ROW_STRIDE)) + OVERSCAN_ROWS * 2
+		var first_slot := maxi(0, int(floor(float(playlist_scroll.scroll_vertical) / ROW_STRIDE)) - OVERSCAN_ROWS)
+		var last_slot := mini(total, first_slot + visible_count)
+		_sync_visible_row_slots(_slot_range(first_slot, last_slot))
+
+	song_list.custom_minimum_size = Vector2(0, total * ROW_STRIDE - ROW_GAP + LIST_BOTTOM_SPACE)
+	_refreshing_rows = false
+
+func _process(_delta: float) -> void:
+	if _pending_full_cursor >= _pending_full_slots.size():
+		return
+	var budget := SORT_ROWS_PER_FRAME
+	while budget > 0 and _pending_full_cursor < _pending_full_slots.size():
+		var slot := int(_pending_full_slots[_pending_full_cursor])
+		_pending_full_cursor += 1
+		if not _row_slots.has(slot):
+			_create_row_at_slot(slot)
+		budget -= 1
+	if _pending_full_cursor >= _pending_full_slots.size():
+		_clear_pending_full_rows()
+
+func _queue_full_row_pool(total: int) -> void:
+	_pending_full_slots.clear()
+	_pending_full_cursor = 0
+	for slot in range(total):
+		if _row_slots.has(slot):
+			if _row_data_dirty:
+				_configure_row_at_slot(slot)
+			continue
+		_pending_full_slots.append(slot)
+	_row_data_dirty = false
+	# 没有待补的行就不要每帧空转。
+	set_process(not _pending_full_slots.is_empty())
+
+func _clear_pending_full_rows() -> void:
+	_pending_full_slots.clear()
+	_pending_full_cursor = 0
+	set_process(false)
+
+func _on_scroll_value_changed(_value: float) -> void:
+	if _row_pool_full:
+		return
+	_refresh_visible_rows()
+
+func _on_scroll_resized() -> void:
+	_refresh_visible_rows()
+
+func _slot_range(from_slot: int, to_slot: int) -> Array:
+	var slots: Array = []
+	for slot in range(from_slot, to_slot):
+		slots.append(slot)
+	return slots
+
+func _sync_visible_row_slots(slots: Array) -> void:
+	var wanted := {}
+	for slot in slots:
+		wanted[int(slot)] = true
+
+	for slot in _row_slots.keys():
+		if wanted.has(int(slot)):
+			continue
+		var stale: MusicAppPlaylistSongRow = _row_slots[slot]
+		_row_slots.erase(slot)
+		if is_instance_valid(stale):
+			song_rows.erase(stale)
+			stale.queue_free()
+
+	var dirty := _row_data_dirty
+	for slot in slots:
+		var index := int(slot)
+		if _row_slots.has(index):
+			if dirty:
+				_configure_row_at_slot(index)
+			continue
+		_create_row_at_slot(index)
+	_row_data_dirty = false
+
+func _create_row_at_slot(slot_index: int) -> void:
+	var row := PLAYLIST_SONG_ROW_SCENE.instantiate() as MusicAppPlaylistSongRow
+	song_list.add_child(row)
+	row.play_requested.connect(_select_song_from_playlist)
+	row.selection_toggled.connect(_toggle_slot_selection)
+	row.delete_requested.connect(_delete_single_slot)
+	row.sort_drag_started.connect(_begin_sort_drag)
+	row.sort_drag_moved.connect(_move_sort_drag)
+	row.sort_drag_ended.connect(_finish_sort_drag)
+	row.set_meta(&"slot", slot_index)
+	_row_slots[slot_index] = row
+	song_rows.append(row)
+	_place_row(row, slot_index)
+	_configure_row_at_slot(slot_index)
+
+func _place_row(row: Control, slot_index: int) -> void:
+	var top := float(slot_index) * ROW_STRIDE
+	row.anchor_left = 0.0
+	row.anchor_right = 1.0
+	row.anchor_top = 0.0
+	row.anchor_bottom = 0.0
+	row.offset_left = 0.0
+	row.offset_right = 0.0
+	row.offset_top = top
+	row.offset_bottom = top + ROW_HEIGHT
+
+func _configure_row_at_slot(slot_index: int) -> void:
+	var row: MusicAppPlaylistSongRow = _row_slots.get(slot_index)
+	if row == null or not is_instance_valid(row):
+		return
+	if slot_index < 0 or slot_index >= _visible_track_ids.size():
+		return
+	var track_id: String = _visible_track_ids[slot_index]
+	var track: TrackData = _playlist_controller.get_track(track_id)
+	row.configure(slot_index, track)
+	row.set_management_mode(_management_mode, _is_slot_selected(slot_index))
+
+## 排序要拖拽全部行，所以模式下铺满；退出后回到只渲染视口。
+func _set_row_pool_full(full: bool) -> void:
+	if _row_pool_full == full:
+		return
+	_row_pool_full = full
+	_clear_row_pool()
+
+func _clear_row_pool() -> void:
+	_clear_pending_full_rows()
+	for slot in _row_slots.keys():
+		var row: MusicAppPlaylistSongRow = _row_slots[slot]
+		if is_instance_valid(row):
+			row.queue_free()
+	_row_slots.clear()
+	song_rows.clear()
 
 func _toggle_more_menu() -> void:
 	if playlist_more_menu_panel.visible:
@@ -412,12 +534,17 @@ func _set_management_mode(mode: int) -> void:
 	_dragging_slot_index = -1
 	if mode != MODE_DELETE and mode != MODE_SELECT:
 		_selected_slots.clear()
-	_refresh_row_modes()
+	# 排序模式要拖拽每一行，临时铺满；其它模式回到只渲染视口。
+	_set_row_pool_full(mode == MODE_SORT)
+	_row_data_dirty = true
+	_refresh_visible_rows()
 	_update_action_buttons()
 
 func _refresh_row_modes() -> void:
-	for index in song_rows.size():
-		song_rows[index].set_management_mode(_management_mode, _is_slot_selected(index))
+	for row in song_rows:
+		if not is_instance_valid(row):
+			continue
+		row.set_management_mode(_management_mode, _is_slot_selected(int(row.get_meta(&"slot", -1))))
 
 func _update_action_buttons() -> void:
 	delete_selected_button.visible = _management_mode == MODE_DELETE or _management_mode == MODE_SELECT
@@ -499,21 +626,25 @@ func _move_sort_drag(pointer_position: Vector2) -> void:
 	var target_slot := _find_sort_target_slot(pointer_position.y)
 	if target_slot == _dragging_slot_index:
 		return
-	if _playlist_controller.move_selected_playlist_track(_dragging_slot_index, target_slot):
-		_dragging_slot_index = target_slot
-		refresh()
+	if not _playlist_controller.move_selected_playlist_track(_dragging_slot_index, target_slot):
+		return
+	var moved_from := _dragging_slot_index
+	_dragging_slot_index = target_slot
+	# 只重配换位的区间，不整份重建：拖拽时每帧都会走到这里。
+	_visible_track_ids = _playlist_controller.get_selected_playlist_track_ids()
+	for slot in range(mini(moved_from, target_slot), maxi(moved_from, target_slot) + 1):
+		_configure_row_at_slot(slot)
 
 func _finish_sort_drag(_slot_index: int) -> void:
 	_dragging_slot_index = -1
 
+## 行高固定，直接按坐标算落点，不必遍历所有行取 rect。
 func _find_sort_target_slot(global_y: float) -> int:
-	if song_rows.is_empty():
+	if _visible_track_ids.is_empty():
 		return 0
-	for index in song_rows.size():
-		var row_rect := song_rows[index].get_global_rect()
-		if global_y < row_rect.position.y + row_rect.size.y * 0.5:
-			return index
-	return song_rows.size() - 1
+	var local_y := global_y - song_list.global_position.y
+	var slot := int(floor(local_y / ROW_STRIDE))
+	return clampi(slot, 0, _visible_track_ids.size() - 1)
 
 func _is_slot_selected(slot_index: int) -> bool:
 	return bool(_selected_slots.get(slot_index, false))

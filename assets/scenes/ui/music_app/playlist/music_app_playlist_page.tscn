@@ -356,14 +356,9 @@ horizontal_scroll_mode = 0
 vertical_scroll_mode = 1
 follow_focus = true
 
-[node name="SongList" type="VBoxContainer" parent="Margin/PlaylistVBox/PlaylistScroll" unique_id=141487840]
+[node name="SongList" type="Control" parent="Margin/PlaylistVBox/PlaylistScroll" unique_id=141487840]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_constants/separation = 6
-
-[node name="SongBottomSpace" type="Control" parent="Margin/PlaylistVBox/PlaylistScroll/SongList" unique_id=890655664]
-custom_minimum_size = Vector2(0, 24)
-layout_mode = 2
 
 [node name="PlaylistEmptyLabel" type="Label" parent="Margin/PlaylistVBox" unique_id=1505749660]
 unique_name_in_owner = true
